@@ -17,6 +17,13 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+# Load .env from the project root (folder containing processing.toml) and,
+# as a fallback, from the current working directory. Loading only from the
+# CWD silently ignores the .env when the app is launched from elsewhere
+# (e.g. a Windows shortcut with a different "Start in" folder), which makes
+# LLM_PROVIDER fall back to the model default and can demand API keys that
+# were in fact configured.
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 load_dotenv()
 
 
