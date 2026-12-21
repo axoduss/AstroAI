@@ -130,6 +130,58 @@ Useful flags:
 
 The default model is `moonshotai/Kimi-K2.6` via Together AI. Anthropic and OpenAI integrations are also wired through LangChain; change the model in `processing.toml` or through the Gradio UI and provide the corresponding API key.
 
+## Local Models (Ollama)
+
+AstroAI can run entirely on local models via [Ollama](https://ollama.com) — no API key, no cloud calls.
+
+### Install Ollama
+
+1. Download and install Ollama from <https://ollama.com/download> (macOS, Linux, Windows).
+2. Make sure the daemon is running: `ollama serve` (on macOS/Windows the desktop app starts it automatically).
+3. Pull a recommended model:
+
+```bash
+# Best local choice for reliable tool calling (the agent pipeline needs it):
+ollama pull qwen2.5:14b
+
+# More capable, needs more VRAM:
+ollama pull qwen2.5:32b
+
+# Vision + tool calling hybrid — can also analyze image previews locally:
+ollama pull qwen2.5vl:7b
+
+# Lighter alternative (weaker tool calling — expect more agent stalls):
+ollama pull llama3.1:8b
+```
+
+### Configure
+
+In `.env` (see `.env.example`):
+
+```env
+OLLAMA_HOST=http://127.0.0.1:11434   # default; change for a remote Ollama box
+OLLAMA_NUM_CTX=16384                 # context window — Ollama's default (2048) is too small
+LLM_MODEL=qwen2.5:14b                # or select from the Gradio UI dropdown
+```
+
+Or set `default = "qwen2.5:14b"` under `[model]` in `processing.toml`.
+
+### Start
+
+```bash
+uv sync          # installs langchain-ollama
+uv run python -m muphrid
+```
+
+The startup dependency check verifies that Ollama is reachable and the model is pulled; a clear error message tells you what to do if not. In the Gradio app, pick a local model from the **Model & Limits → LLM Model** dropdown.
+
+### Caveats
+
+- **Tool calling**: only reliable on models ≥ 14B (qwen2.5:14b/32b; llama3.1:8b is the practical minimum). Smaller models frequently emit malformed tool calls and the agent stalls — this is a model limitation, not a framework one.
+- **Vision**: the agent sends base64 image previews to the chat model for visual analysis. For that to work locally, use a vision-capable hybrid like `qwen2.5vl:7b` — text-only models will fail or hallucinate on image input.
+- **Context**: local models have smaller effective context than frontier cloud models. `OLLAMA_NUM_CTX=16384` is a good starting point; raise it if you have VRAM to spare, lower it if you hit out-of-memory errors.
+- **Latency**: expect noticeably slower responses than cloud providers, especially on longer agentic runs.
+
 ## Project Status
 
 This is an active research project, not a polished consumer app. The pipeline works end-to-end on development datasets, but astrophotography processing is highly data-dependent. Expect rough edges, especially around model behavior, external tool availability, and subjective aesthetic choices.

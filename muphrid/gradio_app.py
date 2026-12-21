@@ -151,6 +151,16 @@ async def _init_async_resources():
     except Exception as e:
         _DEPENDENCY_ERROR = str(e)
         logger.error(f"Dependency check failed: {e}")
+        # Doctor: even when the strict check raises, give the user the full
+        # picture — what is installed, what is missing, and how to install it
+        # on their OS (Windows 11 instructions first).
+        try:
+            from muphrid.doctor import run_doctor
+            report, _ok = run_doctor()
+            logger.error("\n" + report)
+            _DEPENDENCY_ERROR = f"{_DEPENDENCY_ERROR}\n\n{report}"
+        except Exception:
+            logger.warning("Doctor report could not be generated.")
 
     # Verify the checkpoint DB is intact before LangGraph starts using it.
     # Without this, a corrupt SQLite file (caused by a previously killed

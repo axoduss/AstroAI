@@ -24,6 +24,7 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.types import Command
 
 from muphrid.config import check_dependencies, load_settings
+from muphrid.doctor import run_doctor
 from muphrid.graph.graph import build_graph
 from muphrid.graph import review as review_ctl
 from muphrid.graph.state import (
@@ -294,6 +295,15 @@ def process(
     # Validate dependencies
     settings = load_settings()
     check_dependencies(settings)
+
+    # Doctor report at startup: shows the full tool status (found/missing,
+    # versions, install commands for the current OS) even when everything is
+    # fine — so the user always knows which binaries are being used.
+    report, ok = run_doctor()
+    typer.echo(report)
+    if not ok:
+        typer.echo("Warning: some tools are missing. Install them before processing.",
+                   err=True)
 
     # Build graph
     serde = JsonPlusSerializer(allowed_msgpack_modules=[("muphrid.graph.state", "ProcessingPhase")])

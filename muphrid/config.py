@@ -26,6 +26,30 @@ class ConfigError(RuntimeError):
     """Raised when a required environment variable is missing or invalid."""
 
 
+# ── Ollama settings ───────────────────────────────────────────────────────────
+
+_OLLAMA_HOST_DEFAULT = "http://127.0.0.1:11434"
+_OLLAMA_NUM_CTX_DEFAULT = 16384
+
+
+def get_ollama_host() -> str:
+    """Ollama server host, from OLLAMA_HOST env (default: local daemon)."""
+    return _optional("OLLAMA_HOST", _OLLAMA_HOST_DEFAULT) or _OLLAMA_HOST_DEFAULT
+
+
+def get_ollama_num_ctx() -> int:
+    """Context window for Ollama models (OLLAMA_NUM_CTX env, default 16384).
+
+    The Ollama default of 2048 is far too small for this agent: system prompt
+    plus phase analysis easily exceed it and the model silently truncates.
+    """
+    raw = _optional("OLLAMA_NUM_CTX", "")
+    try:
+        return int(raw) if raw else _OLLAMA_NUM_CTX_DEFAULT
+    except ValueError:
+        return _OLLAMA_NUM_CTX_DEFAULT
+
+
 class DependencyError(RuntimeError):
     """Raised when a required external binary or library is missing or outdated."""
 
@@ -134,6 +158,38 @@ _MODEL_DEFAULTS: dict[str, dict] = {
         "thinking": False,
         "thinking_budget": 0,
     },
+    # ── Local models via Ollama (provider "ollama") ────────────────────────────
+    # Tool calling is only reliable on models ≥ 14B: smaller models frequently
+    # emit malformed tool calls and the agent stalls. qwen2.5:14b is the safest
+    # local choice for the full agentic pipeline; qwen2.5-VL additionally has
+    # vision, so the same chat model can analyze image previews.
+    # Temperature 0.0 → deterministic tool calling (same rationale as DeepSeek).
+    "qwen2.5:14b": {
+        "provider": "ollama",
+        "temperature": 0.0,
+        "thinking": False,
+        "thinking_budget": 0,
+    },
+    "qwen2.5:32b": {
+        "provider": "ollama",
+        "temperature": 0.0,
+        "thinking": False,
+        "thinking_budget": 0,
+    },
+    "llama3.1:8b": {
+        "provider": "ollama",
+        "temperature": 0.0,
+        "thinking": False,
+        "thinking_budget": 0,
+    },
+    # Vision-capable hybrid: handles tool calling AND the base64 image previews
+    # the agent sends via model.invoke() for visual analysis.
+    "qwen2.5vl:7b": {
+        "provider": "ollama",
+        "temperature": 0.0,
+        "thinking": False,
+        "thinking_budget": 0,
+    },
 }
 
 def _get_model_defaults(model: str) -> dict:
@@ -177,10 +233,16 @@ def load_settings() -> Settings:
         together_key = _optional("TOGETHER_API_KEY")
         anthropic_key = _optional("ANTHROPIC_API_KEY")
         _require("OPENAI_API_KEY")
+    elif provider == "ollama":
+        # Local models need no API key. OLLAMA_HOST reachability is checked
+        # later in check_dependencies() — not here, so a bad host doesn't
+        # prevent the app from booting.
+        together_key = _optional("TOGETHER_API_KEY")
+        anthropic_key = _optional("ANTHROPIC_API_KEY")
     else:
         raise ConfigError(
             f"LLM_PROVIDER '{provider}' (from model '{model}') is not valid. "
-            "Choose: together | anthropic | openai"
+            "Choose: together | anthropic | openai | ollama"
         )
 
     # Per-model defaults for temperature and thinking mode
@@ -431,6 +493,38 @@ def _check_python_libs() -> None:
         )
 
 
+def _check_ollama(settings: Settings) -> None:
+    """Verify the Ollama daemon is reachable and the configured model exists.
+
+    Only called when the selected provider is ollama — a missing Ollama must
+    not block startup for cloud providers.
+    """
+    import json
+    import urllib.error
+    import urllib.request
+
+    host = get_ollama_host().rstrip("/")
+    url = f"{host}/api/tags"
+    try:
+        with urllib.request.urlopen(url, timeout=5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, OSError):
+        raise DependencyError(
+            f"Ollama non raggiungibile su {host} — avvia Ollama (ollama serve) "
+            "o imposta OLLAMA_HOST in .env."
+        )
+
+    installed = {m.get("name", "") for m in data.get("models", [])}
+    model = settings.llm_model
+    base = model.split(":")[0]
+    if model not in installed and not any(m.split(":")[0] == base for m in installed):
+        raise DependencyError(
+            f"Il modello '{model}' non è presente in Ollama su {host}. "
+            f"Scaricalo con: ollama pull {model}. "
+            f"Modelli installati: {', '.join(sorted(installed)) or '(nessuno)'}"
+        )
+
+
 def check_dependencies(settings: Settings | None = None) -> None:
     """
     Verify all external dependencies before the agent starts.
@@ -446,6 +540,10 @@ def check_dependencies(settings: Settings | None = None) -> None:
     _check_exiftool()
     _check_python_libs()
     configure_siril_for_equipment()
+    # Ollama check only when the selected provider is local — never blocks
+    # cloud providers.
+    if settings.llm_provider == "ollama":
+        _check_ollama(settings)
 
 
 # ── LLM factory (used by graph/planner.py in Phase 7) ─────────────────────────
@@ -511,6 +609,21 @@ def make_llm(settings: Settings | None = None):
         if settings.llm_temperature is not None:
             oai_kwargs["temperature"] = settings.llm_temperature
         return ChatOpenAI(**oai_kwargs)
+
+    if settings.llm_provider == "ollama":
+        from langchain_ollama import ChatOllama # optional dep
+        ollama_kwargs: dict = {
+            "model": settings.llm_model,
+            "base_url": get_ollama_host(),
+            # Ollama's default num_ctx (2048) truncates the agent's context;
+            # raise it (configurable via OLLAMA_NUM_CTX).
+            "num_ctx": get_ollama_num_ctx(),
+            "timeout": 300, # local inference can be slow on large models
+        }
+        # Same temperature policy as the other providers: only send when set.
+        if settings.llm_temperature is not None:
+            ollama_kwargs["temperature"] = settings.llm_temperature
+        return ChatOllama(**ollama_kwargs)
 
     raise ConfigError(f"Unknown LLM_PROVIDER: {settings.llm_provider!r}")
 

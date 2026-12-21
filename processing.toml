@@ -15,6 +15,17 @@
 # _MODEL_DEFAULTS in config.py. This just selects which model to use.
 
 [model]
+# Select the LLM to use. Per-model defaults (temperature, thinking, provider)
+# are configured in _MODEL_DEFAULTS in config.py.
+#
+# Cloud providers:
+# default = "moonshotai/Kimi-K2.6"
+# default = "deepseek-ai/DeepSeek-V3.1"
+# default = "claude-sonnet-4-6"
+#
+# Local models via Ollama (requires a running Ollama daemon — see README):
+# default = "qwen2.5:14b"     # tool calling, ≥14B recommended
+# default = "qwen2.5vl:7b"    # tool calling + vision (analyzes image previews locally)
 default = "moonshotai/Kimi-K2.6"
 
 # ── Safety limits ─────────────────────────────────────────────────────────────
