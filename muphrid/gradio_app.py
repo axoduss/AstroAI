@@ -1671,9 +1671,18 @@ def _apply_ui_settings(
     llm_model,
 ):
     """Apply all UI settings to os.environ. Called before start_session via .then() chaining."""
-    os.environ["LLM_MODEL"] = llm_model
+    os.environ["LLM_MODEL"] = _strip_model_label(llm_model) if isinstance(llm_model, str) else llm_model
     from muphrid.config import _get_model_defaults
-    os.environ["LLM_PROVIDER"] = _get_model_defaults(llm_model)["provider"]
+    # Keep the explicit provider if one is set (e.g. LLM_PROVIDER=ollama);
+    # otherwise derive it from the model (cloud models are in _MODEL_DEFAULTS,
+    # anything else is treated as a local Ollama model).
+    if not os.environ.get("LLM_PROVIDER", "").strip():
+        try:
+            os.environ["LLM_PROVIDER"] = _get_model_defaults(os.environ["LLM_MODEL"], "")["provider"]
+        except Exception:
+            os.environ["LLM_PROVIDER"] = "ollama"
+    else:
+        os.environ["LLM_PROVIDER"] = os.environ["LLM_PROVIDER"].strip().lower()
     os.environ["RECURSION_LIMIT"] = str(int(recursion_limit))
     os.environ["MAX_TOOLS_PER_PHASE"] = str(int(max_tools_phase))
     os.environ["MAX_CONSECUTIVE_SAME_TOOL"] = str(int(max_consecutive))
@@ -1689,12 +1698,12 @@ def _apply_ui_settings(
 
 
 def _format_model_info(model_name: str) -> str:
-    """Display model defaults dynamically from _MODEL_DEFAULTS config."""
+    """Display model settings; Ollama models get sensible dynamic defaults."""
     from muphrid.config import _get_model_defaults, ConfigError
     try:
-        defaults = _get_model_defaults(model_name)
+        defaults = _get_model_defaults(model_name, os.environ.get("LLM_PROVIDER", ""))
     except ConfigError:
-        return f"**{model_name}**: Not configured. Add it to `_MODEL_DEFAULTS` in `config.py`."
+        return f"**{model_name}**: provider non configurato. I modelli cloud vanno aggiunti a `_MODEL_DEFAULTS` in `config.py`; i modelli Ollama funzionano con i default."
     provider = defaults["provider"]
     temp = defaults["temperature"]
     temp_str = str(temp) if temp is not None else "fixed by model"
@@ -2277,12 +2286,45 @@ def build_app() -> gr.Blocks:
         # ── Model & Limits tab ───────────────────────────────────────
         with gr.Tab("Model & Limits"):
             gr.Markdown("### Model")
+
+            def _ollama_choices() -> tuple[list[str], str]:
+                """Query Ollama live; return (choices, status message)."""
+                from muphrid.config import list_ollama_models, OllamaUnavailable
+                try:
+                    models = list_ollama_models()
+                except OllamaUnavailable as exc:
+                    return [], str(exc)
+                if not models:
+                    return [], "Ollama raggiungibile ma nessun modello installato (ollama pull <modello>)."
+                choices = [f"{m['name']} — {m['size_gb']} GB" for m in models]
+                return choices, f"{len(models)} modelli installati su Ollama."
+
+            def _ollama_dropdown_choices():
+                choices, msg = _ollama_choices()
+                return gr.update(choices=choices, value=choices[0].split(" — ")[0] if choices else None), msg
+
+            def _strip_model_label(label: str) -> str:
+                # Dropdown entries carry a size suffix ("name — 5.6 GB");
+                # accept both the bare model name and the decorated label.
+                return label.split(" — ")[0].strip()
+
+            ollama_choices, ollama_status = _ollama_choices()
+            initial_value = env_defaults["llm_model"]
+            if not initial_value and ollama_choices:
+                # LLM_MODEL not set: default to the first Ollama model found.
+                initial_value = ollama_choices[0].split(" — ")[0]
             llm_model = gr.Dropdown(
                 label="LLM Model",
-                choices=["moonshotai/Kimi-K2.6", "deepseek-ai/DeepSeek-V3.1", "claude-sonnet-4-6"],
-                value=env_defaults["llm_model"],
+                choices=ollama_choices if ollama_choices else [
+                    "moonshotai/Kimi-K2.6", "deepseek-ai/DeepSeek-V3.1", "claude-sonnet-4-6",
+                ],
+                value=initial_value,
                 allow_custom_value=True,
+                info="Modelli letti in tempo reale da Ollama. Se Ollama è spento appaiono solo i modelli cloud; premi 'Aggiorna modelli' dopo aver avviato Ollama. Puoi anche digitare un nome a mano.",
             )
+            model_status = gr.Markdown(ollama_status or "")
+            with gr.Row():
+                refresh_models = gr.Button("🔄 Aggiorna modelli")
             model_info = gr.Markdown(_format_model_info(env_defaults["llm_model"]))
 
             gr.Markdown("### Safety Limits")
@@ -2352,7 +2394,16 @@ def build_app() -> gr.Blocks:
         autonomous_mode.change(fn=lambda v: set_autonomous(v), inputs=[autonomous_mode])
         vlm_present.change(fn=lambda v: set_vlm_autonomous(v), inputs=[vlm_present])
         vlm_retention.change(fn=lambda v: set_vlm_retention_max(int(v)), inputs=[vlm_retention])
-        llm_model.change(fn=_format_model_info, inputs=[llm_model], outputs=[model_info])
+        llm_model.change(
+            fn=_format_model_info,
+            inputs=[llm_model],
+            outputs=[model_info],
+        )
+        refresh_models.click(
+            fn=_ollama_dropdown_choices,
+            inputs=[],
+            outputs=[llm_model, model_status],
+        )
 
         # Wire all HITL checkboxes — each calls set_hitl_tool_enabled on change
         from muphrid.graph.hitl import set_hitl_tool_enabled

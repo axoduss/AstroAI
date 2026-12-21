@@ -143,6 +143,81 @@ def _first(tags: dict, keys: tuple[str, ...]):
     return None
 
 
+def _to_int(value: object) -> int | None:
+    """
+    Convert a raw header/EXIF value to int, tolerating numeric strings written
+    by acquisition software: '120.', '120.0', ' 120 ', '1.2e2', 'ISO 800'.
+    Returns None (with a warning) when the value cannot be parsed.
+    """
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(round(value))
+    s = str(value).strip().rstrip(".")
+    if not s:
+        return None
+    try:
+        return int(s)
+    except ValueError:
+        pass
+    try:
+        return int(round(float(s)))
+    except ValueError:
+        pass
+    # Tolerate leading non-numeric junk, e.g. 'ISO 800' or 'Gain: 120'
+    import re
+    m = re.search(r"-?\d+(?:\.\d+)?", s)
+    if m:
+        try:
+            return int(round(float(m.group(0))))
+        except ValueError:
+            pass
+    logger.warning("Could not parse numeric value %r as int — using None", value)
+    return None
+
+
+def _to_float(value: object) -> float | None:
+    """
+    Convert a raw header/EXIF value to float, tolerating numeric strings like
+    '120.', ' 0.035 ', '1/125' (fraction → 0.008), or trailing units.
+    Returns None (with a warning) when the value cannot be parsed.
+    """
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return float(value)
+    if isinstance(value, (int, float)):
+        return float(value)
+    s = str(value).strip().rstrip(".")
+    if not s:
+        return None
+    try:
+        return float(s)
+    except ValueError:
+        pass
+    # Shutter-speed fractions like '1/125'
+    if "/" in s:
+        try:
+            num, den = s.split("/", 1)
+            return float(num) / float(den)
+        except (ValueError, ZeroDivisionError):
+            pass
+    # Tolerate embedded numeric content, e.g. '35.5 mm'
+    import re
+    m = re.search(r"-?\d+(?:\.\d+)?(?:[eE]-?\d+)?", s)
+    if m:
+        try:
+            return float(m.group(0))
+        except ValueError:
+            pass
+    logger.warning("Could not parse numeric value %r as float — using None", value)
+    return None
+
+
 class _FrameSample(NamedTuple):
     """Minimal per-frame EXIF snapshot used for cross-validation."""
     path: str
@@ -166,10 +241,10 @@ def _sample_frame(file_path: Path) -> _FrameSample | None:
         return None
 
     raw_iso = _first(tags, _ISO_KEYS)
-    iso: int | None = int(raw_iso) if raw_iso is not None else None
+    iso: int | None = _to_int(raw_iso)
 
     raw_exp = _first(tags, _EXPOSURE_KEYS)
-    exp: float | None = float(raw_exp) if raw_exp is not None else None
+    exp: float | None = _to_float(raw_exp)
 
     sensor = sensor_info_from_tags(tags)
 
@@ -219,16 +294,16 @@ def _extract_acquisition_meta(
         return _empty_meta(input_format, override_target_name)
 
     raw_iso = _first(tags, _ISO_KEYS)
-    iso: int | None = int(raw_iso) if raw_iso is not None else None
+    iso: int | None = _to_int(raw_iso)
 
     raw_gain = _first(tags, _GAIN_KEYS)
-    gain: int | None = int(raw_gain) if raw_gain is not None else None
+    gain: int | None = _to_int(raw_gain)
 
     raw_exp = _first(tags, _EXPOSURE_KEYS)
-    exposure: float | None = float(raw_exp) if raw_exp is not None else None
+    exposure: float | None = _to_float(raw_exp)
 
     raw_focal = _first(tags, _FOCAL_KEYS)
-    focal: float | None = float(raw_focal) if raw_focal is not None else None
+    focal: float | None = _to_float(raw_focal)
 
     model_raw = _first(tags, _MODEL_KEYS)
     make_raw = _first(tags, _MAKE_KEYS)
@@ -247,10 +322,7 @@ def _extract_acquisition_meta(
     else:
         raw_px = _first(tags, _PIXEL_SIZE_KEYS)
         if raw_px is not None:
-            try:
-                px_um = float(raw_px)
-            except (ValueError, TypeError):
-                pass
+            px_um = _to_float(raw_px)
         if px_um is None:
             try:
                 px_um = resolve_pixel_size()

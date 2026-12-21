@@ -57,6 +57,46 @@ def get_ollama_num_ctx() -> int:
         return _OLLAMA_NUM_CTX_DEFAULT
 
 
+class OllamaUnavailable(RuntimeError):
+    """Raised when the Ollama daemon is not reachable at OLLAMA_HOST."""
+
+
+def list_ollama_models() -> list[dict]:
+    """Query the Ollama daemon for the models currently installed.
+
+    Returns a list of dicts: {"name", "size", "size_gb", "modified"}, sorted by
+    name. Raises OllamaUnavailable when the daemon does not respond — callers
+    decide whether that is fatal (CLI startup check) or not (Gradio dropdown).
+    """
+    import json
+    import urllib.error
+    import urllib.request
+
+    host = get_ollama_host().rstrip("/")
+    url = f"{host}/api/tags"
+    try:
+        with urllib.request.urlopen(url, timeout=5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, OSError) as exc:
+        raise OllamaUnavailable(
+            f"Ollama non in esecuzione su {host} — avvialo (ollama serve) "
+            f"o controlla OLLAMA_HOST in .env. ({exc.__class__.__name__})"
+        ) from exc
+
+    models: list[dict] = []
+    for m in data.get("models", []):
+        name = m.get("name", "")
+        size = int(m.get("size", 0))
+        models.append({
+            "name": name,
+            "size": size,
+            "size_gb": round(size / 1e9, 1),
+            "modified": (m.get("modified_at", "") or "")[:10],
+        })
+    models.sort(key=lambda x: x["name"])
+    return models
+
+
 class DependencyError(RuntimeError):
     """Raised when a required external binary or library is missing or outdated."""
 
@@ -199,22 +239,28 @@ _MODEL_DEFAULTS: dict[str, dict] = {
     },
 }
 
-def _get_model_defaults(model: str) -> dict:
-    """Return the correct defaults for a given model.
+def _get_model_defaults(model: str, provider: str = "") -> dict:
+    """Return the settings for a given model.
 
-    Raises ConfigError if the model is not in _MODEL_DEFAULTS.
-    Users must add their model to the config — no silent fallbacks.
+    Cloud models (together/anthropic/openai) must be listed in _MODEL_DEFAULTS.
+    For Ollama the list is NOT rigid: if the provider is "ollama" and the
+    model has no explicit entry, sensible local defaults are returned
+    (temperature None → the model's own default, thinking off). An explicit
+    _MODEL_DEFAULTS entry for an Ollama model still wins, so per-model
+    overrides (e.g. a pinned temperature) remain possible.
     """
     if model in _MODEL_DEFAULTS:
         return _MODEL_DEFAULTS[model]
     for key, defaults in _MODEL_DEFAULTS.items():
         if key in model or model in key:
             return defaults
+    if provider == "ollama":
+        return {"provider": "ollama", "temperature": None, "thinking": False, "thinking_budget": 0}
     raise ConfigError(
-        f"Model '{model}' is not configured in _MODEL_DEFAULTS. "
-        f"Add it to muphrid/config.py with provider, temperature, "
-        f"thinking, and thinking_budget settings. "
-        f"Available models: {', '.join(_MODEL_DEFAULTS.keys())}"
+        f"Model '{model}' is not configured in _MODEL_DEFAULTS for provider "
+        f"'{provider}'. Cloud models (together/anthropic/openai) must be listed "
+        f"in _MODEL_DEFAULTS; Ollama models are accepted dynamically. "
+        f"Known models: {', '.join(_MODEL_DEFAULTS.keys())}"
     )
 
 
@@ -222,13 +268,35 @@ def load_settings() -> Settings:
     # Priority: os.environ (if set) > processing.toml > hardcoded default.
     # Env vars intentionally override TOML for CI and one-off runtime control.
 
-    # Model: env var overrides processing.toml
-    model = _optional("LLM_MODEL", "") or _pcfg("model", "default", "moonshotai/Kimi-K2.6")
+    # Model: LLM_MODEL is OPTIONAL — a default/preference only. If unset and
+    # Ollama answers, pick the first installed model as the starting default
+    # (the real choice happens in the Gradio dropdown).
+    model = _optional("LLM_MODEL", "")
 
-    # Provider derived from model config
-    model_defaults = _get_model_defaults(model)
+    # Provider: explicit env var wins. With LLM_PROVIDER=ollama ANY model name
+    # is accepted (dynamic, no rigid list); otherwise the model must be known.
     provider_override = _optional("LLM_PROVIDER", "")
-    provider = provider_override.lower() if provider_override else model_defaults["provider"]
+    ollama_only = False
+    if not model and not provider_override:
+        # No model and no provider configured: assume Ollama if the daemon
+        # answers; otherwise fall back to the configured cloud default.
+        try:
+            installed = list_ollama_models()
+            provider = "ollama"
+            ollama_only = True
+            model_defaults = {"provider": "ollama", "temperature": None, "thinking": False, "thinking_budget": 0}
+            if installed:
+                model = installed[0]["name"]  # first available model as default
+        except OllamaUnavailable:
+            model = _pcfg("model", "default", "moonshotai/Kimi-K2.6")
+            model_defaults = _get_model_defaults(model)
+            provider = model_defaults["provider"]
+    elif provider_override:
+        provider = provider_override.lower()
+        model_defaults = _get_model_defaults(model, provider)
+    else:
+        model_defaults = _get_model_defaults(model)
+        provider = model_defaults["provider"]
 
     if provider == "together":
         together_key = _require("TOGETHER_API_KEY")
@@ -506,22 +574,7 @@ def _check_ollama(settings: Settings) -> None:
     Only called when the selected provider is ollama — a missing Ollama must
     not block startup for cloud providers.
     """
-    import json
-    import urllib.error
-    import urllib.request
-
-    host = get_ollama_host().rstrip("/")
-    url = f"{host}/api/tags"
-    try:
-        with urllib.request.urlopen(url, timeout=5) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except (urllib.error.URLError, OSError):
-        raise DependencyError(
-            f"Ollama non raggiungibile su {host} — avvia Ollama (ollama serve) "
-            "o imposta OLLAMA_HOST in .env."
-        )
-
-    installed = {m.get("name", "") for m in data.get("models", [])}
+    installed = {m["name"] for m in list_ollama_models()}
     model = settings.llm_model
     base = model.split(":")[0]
     if model not in installed and not any(m.split(":")[0] == base for m in installed):
