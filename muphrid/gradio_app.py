@@ -1663,6 +1663,30 @@ async def _check_resume_diffs(
 # ── Settings helpers ─────────────────────────────────────────────────────────
 
 
+def _strip_model_label(label: str) -> str:
+    """Strip the size suffix from a dropdown entry ("name — 5.6 GB" -> "name").
+
+    Accepts the bare model name too. Handles em-dash, en-dash, hyphen with
+    surrounding spaces, and the "name (5.6 GB)" shape; unknown formats are
+    returned untouched.
+    """
+    if not isinstance(label, str):
+        return label
+    text = label.strip()
+    # "name (5.6 GB)" shape
+    import re as _re
+    m = _re.match(r"^(.*?)\s*\((?:[0-9.]+\s*(?:GB|MB|KB|TB))\)$", text, _re.IGNORECASE)
+    if m and m.group(1).strip():
+        return m.group(1).strip()
+    for sep in (" — ", " – ", " | ", " - "):
+        if sep in text:
+            head, _, tail = text.partition(sep)
+            # Only treat as size suffix if the tail looks like one.
+            if _re.match(r"^[0-9.]+\s*(?:GB|MB|KB|TB)$", tail.strip(), _re.IGNORECASE):
+                return head.strip()
+    return text
+
+
 def _apply_ui_settings(
     recursion_limit, max_tools_phase, max_consecutive, max_nudges,
     max_silent_hitl,
@@ -2303,11 +2327,8 @@ def build_app() -> gr.Blocks:
                 choices, msg = _ollama_choices()
                 return gr.update(choices=choices, value=choices[0].split(" — ")[0] if choices else None), msg
 
-            def _strip_model_label(label: str) -> str:
-                # Dropdown entries carry a size suffix ("name — 5.6 GB");
-                # accept both the bare model name and the decorated label.
-                return label.split(" — ")[0].strip()
-
+            # Dropdown entries carry a size suffix; _strip_model_label (module
+            # level, above _apply_ui_settings) inverts this format.
             ollama_choices, ollama_status = _ollama_choices()
             initial_value = env_defaults["llm_model"]
             if not initial_value and ollama_choices:
