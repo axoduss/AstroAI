@@ -1,6 +1,7 @@
 """
 Doctor — detection, status report, and assisted installation for the external
-tools Muphrid orchestrates: Siril, GraXpert, StarNet2, and ExifTool.
+tools Muphrid orchestrates: Siril, GraXpert, StarNet2, ExifTool, and the
+ASTAP astrometric plate solver.
 
 Run standalone (prints a full report with per-OS install instructions):
 
@@ -83,6 +84,8 @@ class ToolSpec:
     linux_paths: tuple[str, ...] = ()
     linux_pkg: str = ""          # apt command (or note), "" when none
     linux_download: str = ""
+
+    optional: bool = False       # reported, but never fails the check
 
 
 SIRIL = ToolSpec(
@@ -200,7 +203,44 @@ EXIFTOOL = ToolSpec(
     linux_download="https://exiftool.org/",
 )
 
-TOOLS: tuple[ToolSpec, ...] = (SIRIL, GRAXPERT, STARNET2, EXIFTOOL)
+# ASTAP is the local astrometric plate solver (fallback backend for the
+# plate_solve tool). Not hard-required: the tool only needs it when the
+# agent calls plate_solve with use_astap=True, so it is reported as a
+# normal found/missing tool, not a startup blocker.
+ASTAP = ToolSpec(
+    name="ASTAP",
+    env_var="ASTAP_BIN",
+    optional=True,
+    probe_args=("-version",),   # astap has no --version; unknown flags exit 1 but are harmless
+    purpose="Local astrometric plate solver (native, offline). Used by the "
+            "plate_solve tool with use_astap=True as an alternative to Siril's "
+            "online-catalog solving. Requires the ASTAP executable PLUS one "
+            "star database (D05/D20/D50/D80) in the same folder.",
+    win_paths=(
+        r"C:\Program Files\astap\astap.exe",
+        r"C:\Program Files (x86)\astap\astap.exe",
+        r"C:\astap\astap.exe",
+    ),
+    winget_id="",   # no winget package as of 2026
+    win_download="https://www.hnsky.org/astap.htm  "
+                 "(program installer https://www.hnsky.org/astap_setup.exe + ONE "
+                 "star database D05/D20/D50/D80; default install C:\\Program Files\\astap)",
+    mac_paths=(
+        "/Applications/ASTAP.app/Contents/MacOS/astap",
+        "/usr/local/opt/astap/astap",
+        "/usr/local/bin/astap",
+    ),
+    mac_brew="",
+    mac_download="https://www.hnsky.org/astap.htm",
+    linux_paths=(
+        "/usr/bin/astap",
+        "/usr/local/bin/astap",
+    ),
+    linux_pkg="Download the .deb from https://www.hnsky.org/astap.htm (Debian/Ubuntu, GTK2/GTK3)",
+    linux_download="https://www.hnsky.org/astap.htm",
+)
+
+TOOLS: tuple[ToolSpec, ...] = (SIRIL, GRAXPERT, STARNET2, EXIFTOOL, ASTAP)
 
 
 # ── Detection ──────────────────────────────────────────────────────────────────
@@ -319,6 +359,8 @@ def _alternate_names(spec: ToolSpec) -> tuple[str, ...]:
         return ("starnet2", "starnet++")
     if spec is EXIFTOOL:
         return ("exiftool", "exiftool(-k)")
+    if spec is ASTAP:
+        return ("astap", "astap.exe")
     return ()
 
 
@@ -353,6 +395,15 @@ def _install_lines(spec: ToolSpec, status: ToolStatus) -> list[str]:
         elif spec is EXIFTOOL:
             lines.append("    If exiftool is still not found, set in .env: "
                          "EXIFTOOL_BIN=C:/path/to/exiftool.exe")
+        elif spec is ASTAP:
+            lines.append("    1. Download and run https://www.hnsky.org/astap_setup.exe")
+            lines.append("       (installs to C:\\Program Files\\astap)")
+            lines.append("    2. Download ONE star database from the same page and install it:")
+            lines.append("       D05 (~470 MB, enough if your FOV >= 0.6 deg) or D80 (~1.25 GB, always fine)")
+            lines.append("       Databases go into the same folder as astap.exe.")
+            lines.append("    3. If Muphrid still doesn't find it, set in .env:")
+            lines.append("       ASTAP_BIN=C:/Program Files/astap/astap.exe")
+            lines.append("       Use forward slashes in .env paths (Windows accepts them).")
         if spec is not EXIFTOOL and spec.winget_id:
             pass
     else:
@@ -408,7 +459,7 @@ def _format_status(status: ToolStatus) -> str:
 
 
 def doctor_report() -> str:
-    """Full status report for all four tools + per-OS install instructions."""
+    """Full status report for every external tool + per-OS install instructions."""
     statuses = detect_all()
     os_name = "Windows" if _WINDOWS else ("macOS" if _MACOS else "Linux")
     out = [f"Muphrid doctor — external tools check ({os_name})", "=" * 60, ""]
@@ -427,7 +478,7 @@ def doctor_report() -> str:
         out.append(f"  Hardware detection failed: {e}")
     out.append("")
 
-    missing = [s for s in statuses if not s.found]
+    missing = [s for s in statuses if not s.found and not s.spec.optional]
     if not missing:
         out.append("All required tools are installed.")
     else:
@@ -439,6 +490,8 @@ def doctor_report() -> str:
 def all_ok(statuses: list[ToolStatus] | None = None) -> bool:
     statuses = statuses if statuses is not None else detect_all()
     for status in statuses:
+        if status.spec.optional:
+            continue
         if not status.found:
             return False
         if status.spec.env_var_weights and not status.weights_found:

@@ -2,7 +2,7 @@
 ASTAP adapter — native astrometric solving via the ASTAP command-line solver.
 
 Muphrid's default plate solver is Siril's `platesolve` command (see
-tools/utility/plate_solve.py). Siril's default solving path relies on
+muphrid/tools/utility/plate_solve.py). Siril's default solving path relies on
 online catalogs (Gaia, NOMAD, ...) queried over the network, and the
 `-localasnet` path requires a local Astrometry.net install with index
 files. On machines where Siril's online solving is unreliable (slow/unstable
