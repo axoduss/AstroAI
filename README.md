@@ -1,81 +1,55 @@
-# Muphrid
+# AstroAI
 
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0.html)
-[![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
+*Applicazione di elaborazione astrophotografica agentica: un agente LLM guidata una pipeline completa di post-processing — calibrazione, allineamento, stacking, rimozione gradiente, denoising, stretch — con revisione umana (Human-in-the-Loop) sulle decisioni critiche.*
 
-*An agentic astrophotography post-processing system that uses open-source image-processing tools, quantitative image analysis, and human-in-the-loop review to turn raw frames into a finished image.*
+> **Nota sul nome:** il progetto si chiama **AstroAI**. Deriva dal progetto *Muphrid* (di Micah Shanks), da cui questo fork origina. Il pacchetto Python e il modulo si chiamano ancora `muphrid` per compatibilità: è una rinomina temporanea, verrà completata in una versione futura. Finché non sarà fatto, i comandi di avvio usano `python -m muphrid`.
 
-![Muphrid Gradio UI — agent chat, preview, and activity log during nonlinear processing](docs/muphrid_screenshot.png)
+AstroAI orchestra strumenti open-source di image processing — **Siril**, **GraXpert**, **StarNet2**, **ASTAP**, Astropy, Photutils, scikit-image — attraverso un agente LangGraph pilotato da un LLM locale (Ollama, ad esempio `gemma4:e4b`) o cloud. L'obiettivo non è un filtro "un click": è un agente di elaborazione data-driven che prova varianti, confronta i risultati, spiega i trade-off e si ferma per l'approvazione umana dove conta il gusto.
 
-Muphrid is an experiment in giving an LLM agent the same kind of working environment a human astrophotographer uses: calibrated tools, measurements, visual inspection, checkpoints, rollback, and collaboration at subjective decision points. It orchestrates Siril, GraXpert, StarNet2, Astropy, Photutils, and scikit-image through a LangGraph agent that can calibrate, register, stack, stretch, analyze, iterate, and ask for review.
+![AstroAI — UI Gradio: chat dell'agente, anteprima e log di attività](docs/muphrid_screenshot.png)
 
-The goal is not a one-click filter. It is a data-driven processing agent that can try variants, compare outcomes, explain tradeoffs, and either work autonomously or pause for human collaboration and approval when taste matters.
+## Requisiti
 
-## Quickstart
-
-Prerequisites:
-- Python 3.12+
+- **Windows 10/11** (piattaforma di test; il codice è multipiattaforma ma testato su Windows)
+- **Python 3.12+**
 - [uv](https://docs.astral.sh/uv/getting-started/installation/)
-- [Siril](https://siril.org) 1.4+
-- [GraXpert](https://www.graxpert.com) 3.0+
-- [StarNet2](https://www.starnetastro.com/download/)
-- ExifTool
-- An LLM API key
+- **Ollama** con un modello installato (es. `ollama pull gemma4:e4b`) oppure una chiave API cloud (Together AI, Anthropic, OpenAI)
+
+## Installazione
 
 ```bash
-git clone https://github.com/Jomonsugi/muphrid.git
-cd muphrid
+git clone https://github.com/axoduss/AstroAI.git
+cd AstroAI
 uv sync
-cp .env.example .env
-# edit .env with binary paths and API keys
+```
+
+Poi crea un file `.env` nella cartella del progetto con i percorsi dei binari esterni e la configurazione LLM (vedi [Configurazione ambiente](#configurazione-ambiente)) e avvia:
+
+```bash
 uv run python -m muphrid
 ```
 
-In the Gradio UI:
+> Il modulo si chiama ancora `muphrid` anche se il progetto è AstroAI: è temporaneo e sarà rinominato in futuro.
 
-1. Enter a dataset folder.
-2. Enter the target name, for example `M42 Orion Nebula`.
-3. Add optional context like Bortle scale, SQM reading, filter, seeing, or acquisition notes.
-4. Click **Start Processing**.
+All'avvio l'app controlla i binari esterni e la connessione a Ollama, e riporta chiaramente cosa manca. Per una diagnosi completa in qualsiasi momento:
 
-The app writes all outputs to `runs/<session-id>/`. Raw input files are never modified.
-
-## What It Does
-
-- **Preprocesses raw astrophotography datasets.** Ingests RAW/FITS files, builds master calibration frames, calibrates lights, registers frames, selects frames, stacks, and auto-crops.
-- **Runs a full post-processing pipeline.** Gradient removal, color calibration, green-noise removal, denoise, deconvolution, stretch, star removal/restoration, curves, contrast, saturation, masks, star reduction, and export.
-- **Analyzes every important image state.** Uses Astropy, Photutils, wavelets, histograms, clipping metrics, background flatness, star statistics, and SNR estimates to guide decisions.
-- **Keeps a variant workbench.** At reviewable steps, the agent can create multiple variants, compare them, and deliberately present candidates for approval.
-- **Supports human-in-the-loop review.** The Gradio UI separates the passive workbench from the actionable proposal. You can ask questions, request more iteration, or approve a presented candidate.
-- **Can run fully autonomously.** Toggle autonomous mode to skip review gates and let the agent commit variants itself.
-- **Persists state.** LangGraph checkpoints allow resume, inspection, and development-time cloning of runs.
-
-## Dataset Layout
-
-Use a folder with calibration subdirectories:
-
-```text
-my-dataset/
-  lights/    # or light/
-  darks/     # or dark/
-  flats/     # or flat/
-  bias/      # or biases/, bias_frames/
+```bash
+uv run python -m muphrid.doctor
 ```
 
-Camera RAW files (`.RAF`, `.CR2`, `.ARW`, etc.) and FITS files are supported. FITS camera metadata is read from headers when available. DSLR/mirrorless RAW files may need pixel size and sensor type in `equipment.toml`.
+## Strumenti esterni
 
-## Installing External Tools
+| Strumento | Scopo | Obbligatorio |
+|-----------|-------|--------------|
+| [Siril](https://siril.org) 1.4+ (CLI) | Calibrazione, registration, stacking, background extraction | Sì |
+| [GraXpert](https://www.graxpert.com) 3.0.2 | Rimozione gradiente AI e denoising | Sì |
+| [StarNet2](https://www.starnetastro.com/download/) | Rimozione e restauro stelle | Sì |
+| [ExifTool](https://exiftool.org) | Estrazione metadati RAW | Sì |
+| [ASTAP](https://www.hnsky.org/astap.htm) | Plate solving astrometrico **offline** | **No — opzionale** |
 
-Muphrid validates required binaries at startup and reports what is missing.
-
-| Tool | macOS install / setup | Purpose |
-|------|-----------------------|---------|
-| Siril 1.4+ | `brew install --cask siril` | Calibration, registration, stacking, background extraction |
-| GraXpert 3.0+ | Download from [GraXpert releases](https://github.com/Steffenhir/GraXpert/releases) | AI gradient extraction and denoising |
-| StarNet2 | Download from [StarNet](https://www.starnetastro.com/download/) | Star removal and restoration workflows |
-| ExifTool | `brew install exiftool` | RAW metadata extraction |
-
-StarNet2 on macOS usually needs quarantine removal and ad-hoc signing:
+- **ASTAP è opzionale e non viene eseguito all'avvio**: il controllo di avvio non lo richiede e la pipeline funziona anche senza. Serve solo quando l'agente ha bisogno del plate solving; scarica inoltre un database di stelle dal [sito di ASTAP](https://www.hnsky.org/astap.htm) (D05, ~470 MB, sufficiente per campi ≥ 0,6°, oppure D80, ~1,25 GB, sempre valido) e mettilo nella stessa cartella di `astap.exe`.
+- Il doctor rileva i binari in questo ordine: variabile in `.env`, percorsi di installazione noti per OS, poi `PATH`. Ciascun binario deve esistere **ed** eseguirsi correttamente.
+- Su macOS, StarNet2 richiede tipicamente la rimozione della quarantena:
 
 ```bash
 chmod +x /path/to/starnet2
@@ -83,143 +57,144 @@ xattr -d com.apple.quarantine /path/to/starnet2
 codesign --force --sign - /path/to/starnet2
 ```
 
-Then set paths in `.env`:
+## Configurazione ambiente
 
-```bash
-SIRIL_BIN=/Applications/Siril.app/Contents/MacOS/siril-cli
-GRAXPERT_BIN=/Applications/GraXpert.app/Contents/MacOS/GraXpert
-STARNET_BIN=/path/to/starnet2
-STARNET_WEIGHTS=/path/to/StarNet2_weights.pt
-TOGETHER_API_KEY=your-key-here
+AstroAI supporta un file `.env` nella cartella radice del progetto (o nella directory di lavoro). Le variabili riconosciute dal codice:
+
+| Variabile | Significato |
+|-----------|-------------|
+| `MUPHIRD_FORCE_CPU=1` | Forza l'esecuzione CPU di tutti gli strumenti AI anche se è rilevata una GPU (escape hatch, utile per driver instabili) |
+| `SIRIL_BIN` | Percorso completo di `siril.exe` / `siril-cli` |
+| `GRAXPERT_BIN` | Percorso completo dell'eseguibile CLI di GraXpert |
+| `STARNET_BIN` | Percorso completo dell'eseguibile StarNet2 |
+| `STARNET_WEIGHTS` | Percorso di `StarNet2_weights.pt` |
+| `EXIFTOOL_BIN` | Override opzionale del binario ExifTool (altrimenti si usa `PATH`) |
+| `ASTAP_BIN` | Percorso di `astap.exe` se non in una posizione standard (serve solo se usi il plate solving) |
+| `OLLAMA_HOST` | Host del daemon Ollama (default: `http://127.0.0.1:11434`) |
+| `OLLAMA_NUM_CTX` | Finestra di contesto per i modelli Ollama (default: `16384`; il default di Ollama, 2048, è troppo piccolo per l'agente) |
+| `LLM_PROVIDER` | `ollama` (default se il daemon risponde), `together`, `anthropic`, `openai` |
+| `LLM_MODEL` | Nome del modello; con `LLM_PROVIDER=ollama` qualsiasi modello è accettato |
+| `TOGETHER_API_KEY` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | Chiavi per i provider cloud |
+
+Esempio su Windows (in `.env`, usa le barre normali anche su Windows):
+
+```env
+SIRIL_BIN=C:/Program Files/Siril/bin/siril.exe
+GRAXPERT_BIN=C:/Program Files/GraXpert/cli/GraXpert.exe
+STARNET_BIN=C:/Tools/starnet2_windows/starnet2.exe
+STARNET_WEIGHTS=C:/Tools/starnet2_windows/StarNet2_weights.pt
+EXIFTOOL_BIN=C:/Tools/exiftool/exiftool.exe
+OLLAMA_HOST=http://127.0.0.1:11434
+OLLAMA_NUM_CTX=16384
 ```
 
-## Running
+Altri file di configurazione:
 
-### Gradio UI
+| File | Scopo |
+|------|-------|
+| `processing.toml` | Modello, limiti di ricorsione, budget per fase, profili di elaborazione |
+| `hitl_config.toml` | Quali strumenti si fermano per la revisione umana, default della modalità autonoma |
+| `equipment.toml` | Valori camera/telescopio assenti dai metadati |
+
+## Rilevamento hardware automatico
+
+All'avvio AstroAI rileva l'hardware e configura gli strumenti di conseguenza. **Non esiste alcuna scelta statica**: il rilevamento avviene a runtime e ogni strumento AI interroga il modulo hardware prima di invocare un binario.
+
+- GPU compatibile rilevata via **CUDA** (PyTorch) o **DirectML** (`torch_directml`) → accelerazione ML.
+- Nessuna GPU compatibile → esecuzione CPU.
+- Escape hatch: `MUPHIRD_FORCE_CPU=1` fissa il verdetto su CPU a prescindere dall'hardware rilevato.
+
+Dettagli per strumento:
+
+- **GraXpert denoising**: su Windows GraXpert usa ONNX Runtime con DirectML, che fallisce duramente (`0x80004005`) su macchine senza GPU compatibile. Quando nessuna GPU è rilevata, AstroAI passa `-gpu false` alla CLI di GraXpert e forza l'inferenza su CPU (sempre funzionante, solo più lenta).
+- **GraXpert background extraction**: gira su CPU dentro GraXpert a prescindere (le versioni attuali della subcommand rifiutano `-gpu`), nessun flag passato.
+- **StarNet2**: binario PyTorch, parte sempre — PyTorch ricade su CPU in automatico, solo più lentamente senza GPU.
+
+## Tab Sistema nella GUI
+
+La UI Gradio include una scheda **Sistema** che mostra:
+
+- sistema operativo e tipo di acceleratore rilevato (CUDA/DirectML/nessuno), disponibilità di PyTorch;
+- stato di ogni strumento esterno: trovato (e da dove: `.env`, percorso noto, `PATH`) con versione;
+- l'**executor effettivo per ogni strumento AI** (GraXpert denoising, GraXpert background extraction, StarNet2), deciso a runtime;
+- i file dei pesi StarNet2, se presenti.
+
+Lo stesso rapporto è disponibile da terminale con `uv run python -m muphrid.doctor`.
+
+## Human-in-the-Loop
+
+Le fasi critiche dell'elaborazione — rimozione del gradiente, denoising, stretch e altre scelte soggettive — passano attraverso un **gate di revisione**: l'agente si ferma e presenta una proposta nella UI.
+
+- L'agente può creare **più varianti** della stessa fase, confrontarle e presentarti i candidati.
+- Nella UI le varianti (workbench passivo) sono separate dalla proposta attiva su cui si decide.
+- Puoi fare domande in chat, chiedere più iterazioni o fornire feedback, oppure **approvare esplicitamente** un candidato per far proseguire la pipeline.
+- Configuri quali strumenti si fermano per la revisione in `hitl_config.toml`; la modalità autonoma (`--autonomous` o toggle in UI) salta i gate e lascia all'agente il commit delle varianti.
+- **Checkpoint/resume**: lo stato è persistito via LangGraph (SQLite); una sessione interrotta si può riprendere dopo il riavvio con `--resume <session-id>` o dalla UI.
+
+## Pipeline
+
+La pipeline copre l'intero percorso dai raw all'immagine finita:
+
+1. **Ingest** dei raw (FITS e RAW di camera: `.CR2`, `.ARW`, `.RAF`, …) e lettura metadati via ExifTool
+2. **Calibrazione**: master dark/flat/bias e calibrazione dei light
+3. **Allineamento** (registration) e selezione dei frame
+4. **Stacking** e auto-crop
+5. **Rimozione gradiente** (GraXpert) e calibrazione colore
+6. **Denoising** (GraXpert AI) e deconvoluzione
+7. **Stretch** (autostretch/GHS), curve, contrasto, saturazione, gestione stelle (StarNet2)
+8. **Export** dell'immagine finale
+
+In ogni fase l'agente analizza quantitativamente lo stato dell'immagine (Astropy, Photutils, wavelets, istogrammi, statistiche sulle stelle, stime SNR) e usa queste misure per guidare le decisioni. Tutto l'output viene scritto in `runs/<session-id>/`: i file raw di input non vengono mai modificati. Il log di audit per ogni run è in `runs/<session-id>/processing_log.md`.
+
+### Layout del dataset
+
+```text
+my-dataset/
+  lights/    # oppure light/
+  darks/     # oppure dark/
+  flats/     # oppure flat/
+  bias/      # oppure biases/, bias_frames/
+```
+
+I file RAW di camera richiedono talvolta pixel size e tipo di sensore in `equipment.toml` se i metadati non li riportano.
+
+## Uso
+
+### GUI Gradio
 
 ```bash
 uv run python -m muphrid
 ```
 
-The UI has tabs for processing, equipment overrides, HITL configuration, and model/limit settings. Review gates pause the graph and render the agent's proposal in the UI. Chat is for questions and feedback; approval is an explicit action on presented candidates.
+Nella UI: inserisci la cartella del dataset, il nome del target (es. `M42 Orion Nebula`), eventuali contesti (Bortle, SQM, filtro, seeing) e premi **Start Processing**.
 
 ### CLI
 
 ```bash
-uv run muphrid process /path/to/dataset --target "M42 Orion Nebula" --bortle 5
+uv run muphrid process /percorso/dataset --target "M42 Orion Nebula" --bortle 5
 ```
 
-Useful flags:
+Flag utili: `--sqm 20.8`, `--notes "L-eNhance, gain 100"`, `--resume <session-id>` per riprendere una sessione salvata, `--autonomous` per saltare i gate HITL, `--db checkpoints.db` per un database di checkpoint personalizzato.
 
-| Flag | Description |
-|------|-------------|
-| `--sqm 20.8` | SQM-L sky quality reading |
-| `--notes "L-eNhance, gain 100"` | Context injected into the agent prompt |
-| `--resume run-m42-20260429-120000` | Resume a saved checkpoint thread |
-| `--autonomous` | Skip all HITL gates |
-| `--db checkpoints.db` | Custom checkpoint database |
+## Licenza
 
-## Configuration
+Distribuito sotto **GNU General Public License v3.0 o successiva** — vedi [LICENSE](LICENSE). Il progetto origina come fork di [Muphrid](https://github.com/Jomonsugi/muphrid) (© Micah Shanks), rilasciato con la stessa licenza.
 
-| File | Purpose |
-|------|---------|
-| `.env` | Secrets and machine-specific binary paths |
-| `processing.toml` | Model selection, recursion limits, per-phase tool budgets, tracing |
-| `hitl_config.toml` | Which tools pause for review, autonomous mode defaults, VLM retention |
-| `equipment.toml` | Camera/telescope values not present in metadata |
+## Riconoscimenti
 
-The default model is `moonshotai/Kimi-K2.6` via Together AI. Anthropic and OpenAI integrations are also wired through LangChain; change the model in `processing.toml` or through the Gradio UI and provide the corresponding API key.
+Costruito con LangGraph, LangChain, Gradio, Siril, GraXpert, StarNet2, ASTAP, Astropy, Photutils, scikit-image, PyWavelets, Pydantic, Typer, SQLite.
 
-## Local Models (Ollama)
+## Troubleshooting
 
-AstroAI can run entirely on local models via [Ollama](https://ollama.com) — no API key, no cloud calls.
+Problemi noti già risolti in questa versione:
 
-### Install Ollama
+- **GraXpert denoising fallisce su PC senza GPU** (ONNX Runtime / DirectML, `0x80004005`): risolto — quando nessuna GPU compatibile è rilevata, il denoising viene eseguito forzatamente su CPU (`-gpu false`). Per forzare CPU in ogni caso: `MUPHIRD_FORCE_CPU=1` in `.env`.
+- **Finestra di ASTAP che si apriva all'avvio**: risolto — ASTAP non è più richiesto né eseguito all'avvio; è opzionale e viene invocato solo per il plate solving.
+- **Denoising NL-Bayes**: normalizzato al profilo standard.
+- **StuckLoopError al resume di una sessione**: risolto.
 
-1. Download and install Ollama from <https://ollama.com/download> (macOS, Linux, Windows).
-2. Make sure the daemon is running: `ollama serve` (on macOS/Windows the desktop app starts it automatically).
-3. Pull a recommended model:
+Per qualsiasi altro problema sugli strumenti esterni, parti dal doctor:
 
 ```bash
-# Best local choice for reliable tool calling (the agent pipeline needs it):
-ollama pull qwen2.5:14b
-
-# More capable, needs more VRAM:
-ollama pull qwen2.5:32b
-
-# Vision + tool calling hybrid — can also analyze image previews locally:
-ollama pull qwen2.5vl:7b
-
-# Lighter alternative (weaker tool calling — expect more agent stalls):
-ollama pull llama3.1:8b
+uv run python -m muphrid.doctor
 ```
-
-### Configure
-
-In `.env` (see `.env.example`):
-
-```env
-OLLAMA_HOST=http://127.0.0.1:11434   # default; change for a remote Ollama box
-OLLAMA_NUM_CTX=16384                 # context window — Ollama's default (2048) is too small
-LLM_MODEL=qwen2.5:14b                # or select from the Gradio UI dropdown
-```
-
-Or set `default = "qwen2.5:14b"` under `[model]` in `processing.toml`.
-
-### Start
-
-```bash
-uv sync          # installs langchain-ollama
-uv run python -m muphrid
-```
-
-The startup dependency check verifies that Ollama is reachable and the model is pulled; a clear error message tells you what to do if not. In the Gradio app, pick a local model from the **Model & Limits → LLM Model** dropdown.
-
-### Caveats
-
-- **Tool calling**: only reliable on models ≥ 14B (qwen2.5:14b/32b; llama3.1:8b is the practical minimum). Smaller models frequently emit malformed tool calls and the agent stalls — this is a model limitation, not a framework one.
-- **Vision**: the agent sends base64 image previews to the chat model for visual analysis. For that to work locally, use a vision-capable hybrid like `qwen2.5vl:7b` — text-only models will fail or hallucinate on image input.
-- **Context**: local models have smaller effective context than frontier cloud models. `OLLAMA_NUM_CTX=16384` is a good starting point; raise it if you have VRAM to spare, lower it if you hit out-of-memory errors.
-- **Latency**: expect noticeably slower responses than cloud providers, especially on longer agentic runs.
-
-## Project Status
-
-This is an active research project, not a polished consumer app. The pipeline works end-to-end on development datasets, but astrophotography processing is highly data-dependent. Expect rough edges, especially around model behavior, external tool availability, and subjective aesthetic choices.
-
-The most mature parts of the system are:
-
-- the LangGraph processing loop and checkpointing model
-- phase-gated tool registry
-- image-analysis metrics
-- variant workbench and explicit HITL Review Mode
-- Gradio session resume/recovery flow
-
-## Documentation
-
-- [ARCHITECTURE.md](ARCHITECTURE.md) - how the graph, tools, state, review mode, and processing pipeline fit together.
-- `runs/<session-id>/processing_log.md` - generated audit log for each processing run.
-- `runs/<session-id>/reports/` - generated per-phase audit reports.
-
-## Built With
-
-LangGraph, LangChain, Gradio, Siril, GraXpert, StarNet2, Astropy, Photutils, scikit-image, PyWavelets, Pydantic, Typer, SQLite.
-
-## Citations
-
-Muphrid relies on the following scientific tools whose authors request citation:
-
-- **Siril** — Richard, C., Hourdin, V., Melis, C., & Knagg-Baugh, A. (2024). *Siril: An Advanced Tool for Astronomical Image Processing.* Journal of Open Source Software, 9(102), 7242. <https://doi.org/10.21105/joss.07242>
-- **Astropy** — Astropy Collaboration et al., [Paper I (2013)](https://doi.org/10.1051/0004-6361/201322068), [Paper II (2018)](https://arxiv.org/abs/1801.02634), and [Paper III (2022)](https://arxiv.org/abs/2206.14220). See <https://www.astropy.org/acknowledging.html>.
-- **Photutils** — Bradley et al. (2025). *Photutils: an Astropy package for detection and photometry of astronomical sources.* Zenodo: <https://doi.org/10.5281/zenodo.596036>
-- **scikit-image** — van der Walt, S., Schönberger, J. L., Nunez-Iglesias, J., Boulogne, F., Warner, J. D., Yager, N., Gouillart, E., Yu, T., & the scikit-image contributors (2014). *scikit-image: Image processing in Python.* PeerJ, 2, e453. <https://doi.org/10.7717/peerj.453>
-- **PyWavelets** — Lee, G. R., Gommers, R., Wasilewski, F., Wohlfahrt, K., & O'Leary, A. (2019). *PyWavelets: A Python package for wavelet analysis.* Journal of Open Source Software, 4(36), 1237. <https://doi.org/10.21105/joss.01237>
-
-Muphrid also uses [GraXpert](https://www.graxpert.com) and [StarNet2](https://www.starnetastro.com).
-
-If Muphrid was useful in your work, please cite it as:
-
-> Shanks, M. (2026). *Muphrid: An agentic astrophotography post-processing system.* GitHub. <https://github.com/Jomonsugi/muphrid>
-
-## License
-
-GNU General Public License v3.0. See [LICENSE](LICENSE).
