@@ -36,6 +36,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -66,6 +68,138 @@ from muphrid.graph.state import (
 from muphrid.tools.preprocess.ingest import ingest_dataset
 
 logger = logging.getLogger(__name__)
+
+
+# ── "Sistema" tab: hardware + external tools status (sync, defensive) ────────
+
+
+def _format_bytes(num: float) -> str:
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if num < 1024.0:
+            return f"{num:.1f} {unit}"
+        num /= 1024.0
+    return f"{num:.1f} PB"
+
+
+def _hardware_lines() -> list[str]:
+    """Detected hardware, one Markdown bullet per line. Never raises."""
+    lines: list[str] = []
+    try:
+        from muphrid.hardware import get_hardware_info, reset_cache
+
+        reset_cache()  # always fresh on refresh
+        info = get_hardware_info()
+
+        # CPU
+        cpu_name = os.cpu_count() and f"{os.cpu_count()} vCPU" or "unknown"
+        try:
+            if sys.platform.startswith("linux") and os.path.exists("/proc/cpuinfo"):
+                with open("/proc/cpuinfo", "r") as f:
+                    for row in f:
+                        if "model name" in row:
+                            cpu_name = row.split(":", 1)[1].strip()
+                            break
+        except Exception:
+            pass
+        lines.append(f"- **CPU:** {cpu_name}")
+
+        # RAM (via psutil when available, /proc/meminfo on Linux as fallback)
+        try:
+            import psutil
+            mem = psutil.virtual_memory()
+            lines.append(f"- **RAM:** {_format_bytes(mem.total)} "
+                         f"(in uso: {_format_bytes(mem.used)})")
+        except Exception:
+            try:
+                if sys.platform.startswith("linux") and os.path.exists("/proc/meminfo"):
+                    with open("/proc/meminfo", "r") as f:
+                        for row in f:
+                            if row.startswith("MemTotal:"):
+                                total_kb = int(row.split()[1])
+                                lines.append(f"- **RAM:** {_format_bytes(total_kb * 1024)}")
+                                break
+                else:
+                    lines.append("- **RAM:** non rilevabile su questo sistema")
+            except Exception:
+                lines.append("- **RAM:** non rilevabile su questo sistema")
+
+        # GPU / accelerators
+        lines.append(f"- **Sistema operativo:** {info.os_name}")
+        if info.gpu_available:
+            lines.append(f"- **GPU (acceleratore):** {info.gpu_kind} ✓")
+        else:
+            lines.append("- **GPU (acceleratore):** nessuna compatibile rilevata — "
+                         "tutti gli strumenti AI girano su CPU")
+        for note in info.notes:
+            lines.append(f"- *Nota hardware: {note}*")
+        if os.environ.get("MUPHIRD_FORCE_CPU"):
+            lines.append("- *Modalità CPU forzata attiva (MUPHIRD_FORCE_CPU=1)*")
+    except Exception as e:
+        lines.append(f"- ⚠ Rilevamento hardware non riuscito: {e}")
+    return lines
+
+
+def _external_tools_lines() -> list[str]:
+    """External binaries status (doctor detection), one Markdown bullet each."""
+    lines: list[str] = []
+    try:
+        from muphrid.doctor import detect_all
+        for status in detect_all():
+            name = status.spec.name
+            if status.found:
+                version = f" — {status.version}" if status.version else ""
+                lines.append(f"- ✅ **{name}** trovato: `{status.path}`{version}")
+            else:
+                lines.append(f"- ❌ **{name}** NON trovato "
+                             f"(imposta `{status.spec.env_var}` nel file .env o installa lo strumento)")
+    except Exception as e:
+        lines.append(f"- ⚠ Verifica strumenti esterni non riuscita: {e}")
+    return lines
+
+
+def _ai_executor_lines() -> list[str]:
+    """Per-tool executor + effective settings, decided at runtime."""
+    lines: list[str] = ["### Impostazioni effettive per gli strumenti AI",
+                        "*(decise al runtime dal rilevamento hardware — mai statiche)*", ""]
+    try:
+        from muphrid.hardware import (
+            get_hardware_info,
+            graxpert_gpu_enabled,
+            starnet_acceleration,
+        )
+        info = get_hardware_info()
+        gpu_on = graxpert_gpu_enabled()
+        exec_graxpert = "GPU (DirectML/CUDA)" if gpu_on else "CPU (-gpu false)"
+        lines.append(f"- **GraXpert — denoise:** {exec_graxpert}"
+                     + ("" if gpu_on else " — senza GPU compatibile l'ONNX/DirectML "
+                       "andrebbe in errore, quindi Muphrid forza la CPU"))
+        lines.append("- **GraXpert — gradient extraction (BGE):** CPU "
+                     "(il sotto-comando di GraXpert gira su CPU internamente)")
+        sn = starnet_acceleration()
+        if sn == "GPU":
+            lines.append("- **StarNet2 (rimozione stelle):** GPU (PyTorch)")
+        else:
+            lines.append("- **StarNet2 (rimozione stelle):** CPU — funziona, "
+                         "ma è sensibilmente più lento senza GPU")
+        lines.append("- **Siril e strumenti interni (numpy/scikit-image):** CPU "
+                     "(non richiedono GPU)")
+        if info.gpu_available:
+            lines.append(f"- **Riepilogo:** GPU in uso ({info.gpu_kind})")
+        else:
+            lines.append("- **Riepilogo:** nessuna GPU compatibile — tutti gli strumenti "
+                         "AI configurati su CPU. Nessun tool richiede una GPU per partire.")
+    except Exception as e:
+        lines.append(f"- ⚠ Calcolo impostazioni effettive non riuscito: {e}")
+    return lines
+
+
+def _system_report_md() -> str:
+    parts = ["## Hardware rilevato", ""]
+    parts += _hardware_lines()
+    parts += ["", "## Strumenti esterni rilevati", ""]
+    parts += _external_tools_lines()
+    parts += ["", ""] + _ai_executor_lines()
+    return "\n".join(parts)
 
 
 # ── Config loaders (sync, pure functions) ────────────────────────────────────
@@ -2408,6 +2542,16 @@ def build_app() -> gr.Blocks:
                 value=env_defaults["prune_phase_analysis"],
                 info="Remove analyze_image outputs from completed phases to save context window.",
             )
+
+        with gr.Tab("Sistema"):
+            gr.Markdown(
+                "### Stato del sistema\n"
+                "Hardware rilevato al runtime, strumenti esterni e impostazioni "
+                "effettive per ogni strumento AI."
+            )
+            system_md = gr.Markdown(_system_report_md(), label="Stato sistema")
+            refresh_system = gr.Button("🔄 Aggiorna stato sistema")
+            refresh_system.click(fn=lambda: _system_report_md(), outputs=[system_md])
 
         # ── Event wiring ─────────────────────────────────────────────
 

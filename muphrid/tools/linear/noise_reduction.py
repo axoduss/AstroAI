@@ -41,6 +41,8 @@ from pydantic import BaseModel, Field
 import numpy as np
 from astropy.io import fits as astropy_fits
 
+from muphrid.hardware import graxpert_gpu_enabled
+
 from muphrid.config import load_settings
 from muphrid.graph.state import AstroState
 from muphrid.tools._siril import run_siril_script
@@ -78,7 +80,12 @@ class GraXpertDenoiseOptions(BaseModel):
         default=True,
         description=(
             "When True, GraXpert uses GPU acceleration if available; when "
-            "False, forces CPU inference."
+            "False, forces CPU inference. NOTE: Muphrid overrides this at "
+            "runtime via hardware detection — on a machine with no "
+            "compatible GPU the flag is forced to 'false' so GraXpert's "
+            "ONNX/DirectML path (which fails hard without a GPU) is never "
+            "taken. This field records the agent's intent; the hardware "
+            "module decides what actually happens."
         ),
     )
 
@@ -300,7 +307,10 @@ def _run_graxpert_denoise(
         "-ai_version", options.ai_version,
         "-strength", str(options.strength),
         "-batch_size", str(options.batch_size),
-        "-gpu", "true" if options.gpu else "false",
+        # Hardware-driven, never static: without a compatible GPU the flag
+        # is forced to 'false' — GraXpert's ONNX Runtime picks DirectML on
+        # Windows and fails with 0x80004005 when no GPU is usable.
+        "-gpu", "true" if (options.gpu and graxpert_gpu_enabled()) else "false",
         str(graxpert_input),
     ]
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
@@ -536,7 +546,8 @@ def noise_reduction(
             "strength": graxpert_options.strength,
             "ai_version": graxpert_options.ai_version,
             "batch_size": graxpert_options.batch_size,
-            "gpu": graxpert_options.gpu,
+            "gpu_requested": graxpert_options.gpu,
+            "gpu_effective": graxpert_options.gpu and graxpert_gpu_enabled(),
         }
     elif method_norm == "siril":
         if siril_options is None:

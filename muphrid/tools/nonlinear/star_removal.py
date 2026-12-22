@@ -38,6 +38,7 @@ from pydantic import BaseModel, Field
 
 from muphrid.config import load_settings
 from muphrid.graph.state import AstroState
+from muphrid.hardware import starnet_acceleration
 from muphrid.tools._siril import run_siril_script
 
 
@@ -70,6 +71,16 @@ def _run_starnet(
 ) -> str:
     """Call StarNet2 MPS binary directly via subprocess. Returns stdout."""
     settings = load_settings()
+
+    # Hardware-driven reporting: StarNet2 is a PyTorch binary, so without a
+    # GPU PyTorch falls back to CPU automatically — the tool still runs,
+    # just slower. Surface that instead of letting the user discover it.
+    acceleration = starnet_acceleration()
+    if acceleration == "CPU":
+        print(
+            "[Muphrid] StarNet2: no compatible GPU detected — running on "
+            "CPU. This works but is noticeably slower."
+        )
 
     cmd: list[str] = [
         settings.starnet_bin,
@@ -214,6 +225,7 @@ def star_removal(
         "star_mask_path": mask_fits_path,
         "upscale": upscale,
         "generate_star_mask": generate_star_mask,
+        "acceleration": starnet_acceleration(),
         "color_detected": color_detected,
         "starnet_stdout": starnet_stdout.strip(),
         "note": (

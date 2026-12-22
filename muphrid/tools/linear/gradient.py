@@ -40,6 +40,7 @@ across calls so chain=False starts each variant from the same original.
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
 from pathlib import Path
 from typing import Annotated
@@ -53,7 +54,10 @@ from pydantic import BaseModel, Field
 
 from muphrid.config import load_settings
 from muphrid.graph.state import AstroState
+from muphrid.hardware import get_hardware_info
 from muphrid.tools._siril import run_siril_script
+
+logger = logging.getLogger(__name__)
 
 
 # ── Pydantic input schema ──────────────────────────────────────────────────────
@@ -478,6 +482,17 @@ def remove_gradient(
         raise FileNotFoundError(f"Image not found: {image_path}")
 
     original_stem = Path(original_image_path).stem
+
+    # Hardware awareness: the GraXpert BGE subcommand runs on CPU inside
+    # GraXpert (it rejects -gpu on current versions), so no flag is passed
+    # — but we log the detected executor so the report reflects reality.
+    if method_norm == "graxpert":
+        hw = get_hardware_info()
+        if not hw.gpu_available:
+            logger.info(
+                "GraXpert BGE: no compatible GPU detected — background "
+                "extraction runs on CPU inside GraXpert (no flag needed)."
+            )
 
     if method_norm == "graxpert":
         suffix = _auto_suffix_graxpert(graxpert_options, chain)

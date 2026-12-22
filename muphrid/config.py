@@ -17,6 +17,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from muphrid.hardware import get_hardware_info
+
 # Load .env from the project root (folder containing processing.toml) and,
 # as a fallback, from the current working directory. Loading only from the
 # CWD silently ignores the .env when the app is launched from elsewhere
@@ -600,6 +602,18 @@ def check_dependencies(settings: Settings | None = None) -> None:
     _check_exiftool()
     _check_python_libs()
     configure_siril_for_equipment()
+    # Hardware detection: decide NOW (once, at startup) which executor every
+    # AI tool will use. The result is cached in muphrid.hardware and consulted
+    # at call time by noise_reduction (GraXpert -gpu), gradient (BGE) and
+    # star_removal (StarNet2) — never configured statically.
+    hw = get_hardware_info()
+    if hw.gpu_available:
+        print(f"[Muphrid] Hardware: GPU compatible detected ({hw.gpu_kind}) — "
+              "AI tools will use GPU acceleration where supported.")
+    else:
+        print("[Muphrid] Hardware: no compatible GPU detected — AI tools will "
+              "run on CPU (GraXpert denoising forced to -gpu false to avoid "
+              "the DirectML/ONNX failure; StarNet2 uses PyTorch's CPU fallback).")
     # Ollama check only when the selected provider is local — never blocks
     # cloud providers.
     if settings.llm_provider == "ollama":

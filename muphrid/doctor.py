@@ -41,6 +41,8 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 
+from muphrid.hardware import doctor_hardware_lines
+
 # ── Constants ──────────────────────────────────────────────────────────────────
 
 _WINDOWS = sys.platform.startswith("win")
@@ -413,6 +415,17 @@ def doctor_report() -> str:
     for status in statuses:
         out.append(_format_status(status))
         out.append("")
+
+    # Hardware section: what GPU/accelerator was detected and which executor
+    # each AI tool will use. Decided at runtime by muphrid.hardware — the
+    # same module every AI tool consults before invoking a binary.
+    out.append("Hardware & AI executor check")
+    out.append("-" * 60)
+    try:
+        out.extend(doctor_hardware_lines())
+    except Exception as e:   # the doctor must never crash the app
+        out.append(f"  Hardware detection failed: {e}")
+    out.append("")
 
     missing = [s for s in statuses if not s.found]
     if not missing:
