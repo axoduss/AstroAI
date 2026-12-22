@@ -171,12 +171,12 @@ def _external_tools_lines() -> list[str]:
     """External binaries status (doctor detection), one Markdown bullet each."""
     lines: list[str] = []
     try:
-        from muphrid.doctor import detect_all
+        from muphrid.doctor import detect_all, display_path
         for status in detect_all():
             name = status.spec.name
             if status.found:
                 version = f" — {status.version}" if status.version else ""
-                lines.append(f"- ✅ **{name}** trovato: `{status.path}`{version}")
+                lines.append(f"- ✅ **{name}** trovato: `{display_path(status.path)}`{version}")
             else:
                 lines.append(f"- ❌ **{name}** NON trovato "
                              f"(imposta `{status.spec.env_var}` nel file .env o installa lo strumento)")

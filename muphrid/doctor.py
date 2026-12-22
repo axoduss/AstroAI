@@ -41,6 +41,7 @@ import shutil
 import subprocess
 import sys
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from muphrid.hardware import doctor_hardware_lines
 
@@ -56,6 +57,25 @@ _PROBE_TIMEOUT = 5
 
 def _home_paths(*parts: str) -> str:
     return str(os.path.join(str(os.path.expanduser("~")), *parts))
+
+
+def display_path(path: str | None) -> str:
+    """Normalize a tool path for DISPLAY only (GUI "Sistema" tab, doctor report).
+
+    Windows accepts both separators, so execution is unaffected; we show
+    forward slashes everywhere (posix style) for visual consistency — the
+    same convention the doctor's own .env advice uses (ASTAP_BIN=C:/...).
+    Never raises: falls back to the input string.
+    """
+    try:
+        if not path:
+            return ""
+        # normpath first (resolves .. and duplicates), then force forward
+        # slashes so the result is identical on Windows, macOS and Linux —
+        # pathlib alone would keep backslashes when run on POSIX.
+        return os.path.normpath(path).replace("\\", "/")
+    except Exception:
+        return path or ""
 
 
 # ── Tool catalogue ─────────────────────────────────────────────────────────────
@@ -439,12 +459,12 @@ def _format_status(status: ToolStatus) -> str:
         src = {"env": ".env", "known-path": "known install path", "PATH": "PATH"}.get(
             status.source, status.source
         )
-        line = f"[OK]   {spec.name}: FOUND at {status.path} (via {src})"
+        line = f"[OK]   {spec.name}: FOUND at {display_path(status.path)} (via {src})"
         if status.version:
             line += f" — {status.version}"
         if spec.env_var_weights:
             if status.weights_found:
-                line += f"\n         weights: {status.weights_path}"
+                line += f"\n         weights: {display_path(status.weights_path)}"
             else:
                 line += "\n         [!!] weights file (StarNet2_weights.pt) NOT found — " \
                         f"set {spec.env_var_weights} in .env"
