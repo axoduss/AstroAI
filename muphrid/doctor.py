@@ -88,6 +88,7 @@ class ToolSpec:
     env_var: str                 # .env variable Muphrid reads
     env_var_weights: str = ""    # optional companion variable (StarNet weights)
     probe_args: tuple[str, ...] = ("--version",)   # args for a version probe
+    probe_version: bool = True   # False: never execute the binary (GUI apps)
     purpose: str = ""
 
     # Windows 11 (primary platform)
@@ -231,7 +232,16 @@ ASTAP = ToolSpec(
     name="ASTAP",
     env_var="ASTAP_BIN",
     optional=True,
-    probe_args=("-version",),   # astap has no --version; unknown flags exit 1 but are harmless
+    probe_args=(),
+    # ASTAP is a GUI application, not a CLI tool: ANY unrecognised argument
+    # (including "-version" / "--version" / "-?") makes it open its window
+    # instead of printing to stdout. That meant every app start-up / Sistema
+    # tab refresh popped an ASTAP window on screen. Detection is therefore
+    # file-existence only — the binary is NEVER executed, and the version is
+    # reported as not available. Real plate solving (plate_solve tool,
+    # use_astap=True) still invokes astap.exe normally with the documented
+    # CLI flags (-f/-r/-z/-s/-update), which do NOT open the GUI.
+    probe_version=False,
     purpose="Local astrometric plate solver (native, offline). Used by the "
             "plate_solve tool with use_astap=True as an alternative to Siril's "
             "online-catalog solving. Requires the ASTAP executable PLUS one "
@@ -285,8 +295,15 @@ def _per_os_paths(spec: ToolSpec) -> tuple[str, ...]:
     return spec.linux_paths
 
 
-def _probe_version(path: str, args: tuple[str, ...]) -> str:
-    """Run a version probe with a short timeout. Returns '' on any failure."""
+def _probe_version(path: str, args: tuple[str, ...], *, enabled: bool = True) -> str:
+    """Run the binary with `args` and return a short version line.
+
+    Returns "" when probing is disabled (GUI binaries like ASTAP must never
+    be executed here — any unknown flag opens their window) or when the
+    launch fails / produces no output.
+    """
+    if not enabled:
+        return ""
     try:
         result = subprocess.run(
             [path, *args], capture_output=True, text=True, timeout=_PROBE_TIMEOUT
@@ -328,7 +345,8 @@ def detect_tool(spec: ToolSpec) -> ToolStatus:
             status.found = True
             status.source = "env"
             status.path = env_path
-            status.version = _probe_version(env_path, spec.probe_args)
+            status.version = _probe_version(env_path, spec.probe_args,
+                                            enabled=spec.probe_version)
             _check_weights(spec, status)
             return status
         status.error = (
@@ -345,7 +363,8 @@ def detect_tool(spec: ToolSpec) -> ToolStatus:
             status.found = True
             status.source = "known-path"
             status.path = candidate
-            status.version = _probe_version(candidate, spec.probe_args)
+            status.version = _probe_version(candidate, spec.probe_args,
+                                            enabled=spec.probe_version)
             _check_weights(spec, status)
             return status
 
@@ -362,7 +381,8 @@ def detect_tool(spec: ToolSpec) -> ToolStatus:
         status.found = True
         status.source = "PATH"
         status.path = which_path
-        status.version = _probe_version(which_path, spec.probe_args)
+        status.version = _probe_version(which_path, spec.probe_args,
+                                        enabled=spec.probe_version)
         _check_weights(spec, status)
         return status
 
@@ -462,6 +482,8 @@ def _format_status(status: ToolStatus) -> str:
         line = f"[OK]   {spec.name}: FOUND at {display_path(status.path)} (via {src})"
         if status.version:
             line += f" — {status.version}"
+        elif not spec.probe_version:
+            line += " — version not available (the binary is not run during detection)"
         if spec.env_var_weights:
             if status.weights_found:
                 line += f"\n         weights: {display_path(status.weights_path)}"

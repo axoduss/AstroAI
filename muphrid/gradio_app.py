@@ -176,6 +176,8 @@ def _external_tools_lines() -> list[str]:
             name = status.spec.name
             if status.found:
                 version = f" — {status.version}" if status.version else ""
+                if not version and not status.spec.probe_version:
+                    version = " — versione non disponibile (il file non viene eseguito durante la rilevazione)"
                 lines.append(f"- ✅ **{name}** trovato: `{display_path(status.path)}`{version}")
             else:
                 lines.append(f"- ❌ **{name}** NON trovato "
