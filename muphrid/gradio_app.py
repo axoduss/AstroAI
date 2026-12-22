@@ -37,7 +37,6 @@ import json
 import logging
 import os
 import shutil
-import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -299,9 +298,32 @@ def _load_processing_defaults() -> dict:
     }
 
 
+def _first(v):
+    """Normalize a Gradio 6 event payload to a plain string.
+
+    Gradio 6 can deliver Dropdown/Textbox event values as a list-wrapped
+    payload (["M42"], ["custom text"], or even [0]) instead of the bare
+    string Gradio 4 sent — its preprocess pass-through keeps such shapes
+    unchanged (verified empirically: preprocess(['M42']) -> ['M42']).
+    Handlers written for strings then crash with AttributeError
+    ('list' object has no attribute 'strip' / 'lower'). Unwrap list/tuple
+    payloads to their first element, map None to "", and coerce the rest
+    to str.
+    """
+    if v is None:
+        return ""
+    if isinstance(v, (list, tuple)):
+        v = v[0] if v else ""
+        if v is None:
+            return ""
+    if isinstance(v, str):
+        return v
+    return str(v)
+
+
 def _make_thread_id(target: str) -> str:
     ts = datetime.now().strftime("%Y%m%d-%H%M%S")
-    slug = target.lower().replace(" ", "-")[:30]
+    slug = _first(target).lower().replace(" ", "-")[:30]
     return f"run-{slug}-{ts}"
 
 
@@ -1132,6 +1154,14 @@ async def start_session(
     state: dict,
 ):
     """Start a new processing session. Async generator — yields UI updates."""
+    # Gradio 6 may deliver Textbox/Dropdown values as list-wrapped payloads;
+    # normalize every string-typed input before use.
+    dataset_path = _first(dataset_path)
+    target_name = _first(target_name)
+    remove_stars = _first(remove_stars)
+    notes = _first(notes) if notes is not None else ""
+    if sensor_type is not None:
+        sensor_type = _first(sensor_type)
     chat_messages: list[dict] = []
     activity_log: list[dict] = []
     gallery_images: list[tuple] = []
@@ -1322,6 +1352,7 @@ async def send_message(
     if chat_messages is None:
         chat_messages = []
 
+    user_text = _first(user_text)
     if not user_text or not user_text.strip():
         # Surface as a Gradio Warning toast — visible feedback that the
         # submit fired, rather than silently clearing the textbox. Use
@@ -1573,6 +1604,8 @@ async def approve_selected_variant_action(
     state: dict,
 ):
     """Approve the candidate selected in the stable Proposal controls."""
+    variant_id = _first(variant_id) or None
+    rationale = _first(rationale)
     if not variant_id:
         gr.Warning("Select a presented candidate to approve.", duration=3)
         yield (
@@ -1607,6 +1640,7 @@ async def resume_session(
     state: dict,
 ):
     """Resume a session from an existing checkpoint."""
+    resume_id = _first(resume_id)
     if gallery_images is None:
         gallery_images = []
     if pool_gallery_images is None:
@@ -1804,6 +1838,7 @@ async def _check_resume_diffs(
 
     Yields: (chat, activity, review_gallery, pool_gallery, variant_pool, proposal, state, confirm_btn_update)
     """
+    resume_id = _first(resume_id)
     if gallery_images is None:
         gallery_images = []
     if pool_gallery_images is None:
@@ -1888,7 +1923,8 @@ def _apply_ui_settings(
     llm_model,
 ):
     """Apply all UI settings to os.environ. Called before start_session via .then() chaining."""
-    os.environ["LLM_MODEL"] = _strip_model_label(llm_model) if isinstance(llm_model, str) else llm_model
+    llm_model = _first(llm_model)
+    os.environ["LLM_MODEL"] = _strip_model_label(llm_model)
     from muphrid.config import _get_model_defaults
     # Keep the explicit provider if one is set (e.g. LLM_PROVIDER=ollama);
     # otherwise derive it from the model (cloud models are in _MODEL_DEFAULTS,
@@ -1916,6 +1952,7 @@ def _apply_ui_settings(
 
 def _format_model_info(model_name: str) -> str:
     """Display model settings; Ollama models get sensible dynamic defaults."""
+    model_name = _first(model_name)
     from muphrid.config import _get_model_defaults, ConfigError
     try:
         defaults = _get_model_defaults(model_name, os.environ.get("LLM_PROVIDER", ""))
@@ -2004,46 +2041,6 @@ from muphrid.sessions import (
 )
 
 
-# ── Native folder picker ("📂 Sfoglia" button) ──────────────────────────────
-
-def _open_folder_dialog() -> str:
-    """Open the OS-native folder picker and return the chosen directory.
-
-    The dialog runs in a SEPARATE python process (scripts/folder_dialog.py)
-    so tkinter never touches the Gradio event loop. Returns "" if the user
-    cancels (or tkinter is unavailable) — the caller then leaves the
-    textbox unchanged.
-    """
-    helper = Path(__file__).resolve().parent.parent / "scripts" / "folder_dialog.py"
-    try:
-        result = subprocess.run(
-            [sys.executable, str(helper)],
-            capture_output=True,
-            text=True,
-            timeout=300,  # dialog can stay open a while; 5 min cap
-        )
-        path = (result.stdout or "").strip()
-        # Sanity check: keep only existing directories (empty = cancelled).
-        if path and Path(path).is_dir():
-            return path
-        return ""
-    except Exception:
-        logger.exception("folder dialog helper failed")
-        return ""
-
-
-def _browse_dataset_folder(current_value: str):
-    """Handler for the 'Sfoglia' button: open the native dialog.
-
-    Returns gr.update(): sets the textbox only when a folder was actually
-    chosen; on cancel the current value is preserved.
-    """
-    chosen = _open_folder_dialog()
-    if chosen:
-        return gr.update(value=chosen)
-    return gr.update()
-
-
 def _save_settings_snapshot(working_dir: str):
     """Write current settings to settings.json in the run directory."""
     snapshot = _build_settings_snapshot()
@@ -2061,96 +2058,6 @@ def _load_settings_snapshot(working_dir: str) -> dict | None:
         return json.loads(settings_path.read_text())
     except (json.JSONDecodeError, OSError):
         return None
-
-
-# ── Target smart (catalogo offline, vedi muphrid/catalog.py) ────────────────
-
-def _target_choices(prefix: str) -> list[str]:
-    """Suggestions for the Target field. Never raises.
-
-    Matching runs against designations AND aliases (catalog.suggest), so
-    typing 'andromeda' or 'orion' finds M31 / M42. Free text the catalog
-    doesn't know is kept as-is: it is the first choice, so the user can
-    always type any custom target.
-    """
-    typed = (prefix or "").strip()
-    canonical = _catalog_resolve(typed) if typed else None
-    try:
-        from muphrid.catalog import suggest
-        matches = suggest(typed)
-        if canonical and canonical.lower() != typed.lower() and canonical not in matches:
-            # typed value is a known alias/variant ('andromeda', 'm-31'):
-            # put the canonical catalog name among the choices so the user
-            # can accept it with one click.
-            matches = [canonical] + [m for m in matches if m != canonical]
-        elif canonical:
-            # exact match ('m31', 'M31'): the canonical form IS the typed
-            # value (case-insensitive), nothing else to add.
-            pass
-    except Exception:
-        matches = []
-    # Keep exactly what the user typed at the top, dedup case-insensitively:
-    # free text and unrecognised aliases are always accepted, never rejected.
-    out: list[str] = []
-    seen: set[str] = set()
-    for item in ([typed] if typed else []) + matches:
-        key = item.lower()
-        if key not in seen:
-            seen.add(key)
-            out.append(item)
-    return out[:12]
-
-
-def _catalog_resolve(name: str):
-    """Canonical catalog name for a typed string (alias-aware), else None."""
-    try:
-        from muphrid.catalog import lookup
-        entry = lookup(name or "")
-    except Exception:
-        return None
-    if entry is None:
-        return None
-    # find the canonical designation for this entry
-    try:
-        from muphrid.catalog import TARGET_CATALOG
-        for cname, centry in TARGET_CATALOG.items():
-            if centry is entry:
-                return cname
-    except Exception:
-        return None
-    return None
-
-
-def _target_coords_preview(target: str) -> str:
-    """Coordinate preview under the Target field (J2000), '' when unknown.
-
-    Wrapped in try/except: a failure here must never freeze the UI.
-    """
-    try:
-        from muphrid.catalog import coords_preview
-        return coords_preview(target or "")
-    except Exception:
-        logger.exception("target coords preview failed (non-fatal)")
-        return ""
-
-
-def _suggest_target_from_dataset(dataset_path: str):
-    """Target proposed from the dataset's FITS headers (OBJECT/OBJNAME/CRVAL).
-
-    Returns gr.update(value=...): when nothing is deduced the Target field
-    keeps whatever the user typed (never cleared, never a blocking error).
-    """
-    if not dataset_path or not str(dataset_path).strip():
-        return gr.update()
-    try:
-        from muphrid.catalog import suggest_target_from_dataset
-        name = suggest_target_from_dataset(str(dataset_path))
-    except Exception:
-        logger.exception("target suggestion from dataset failed (non-fatal)")
-        return gr.update()
-    if not name:
-        return gr.update()
-    return gr.update(value=name)
 
 
 # ── Layout ───────────────────────────────────────────────────────────────────
@@ -2194,9 +2101,7 @@ def build_app() -> gr.Blocks:
         letter-spacing: .1em;
         opacity: .7;
     }
-    .mu-approve-btn { min-height: 46px; font-weight: 600; }
-    /* ── Botton Sfoglia: allineato al campo Dataset path ── */
-    .mu-browse-btn { white-space: nowrap; min-height: 40px; align-self: end; margin-bottom: 2px; }
+    .mu-approve-btn { min-height: 46px; font-weight: 600; }    
     """
 
     # NOTE on css placement: in Gradio 6.0+, `css` was moved from
@@ -2249,26 +2154,13 @@ def build_app() -> gr.Blocks:
                         gr.Markdown("### Sessione", elem_classes=["mu-title"])
 
                         with gr.Accordion("▶ Nuova sessione", open=True):
-                            with gr.Row(equal_height=True):
-                                dataset_path = gr.Textbox(
-                                    label="Dataset path",
-                                    placeholder="/path/to/dataset",
-                                    scale=4,
-                                )
-                                browse_btn = gr.Button(
-                                    "📂 Sfoglia",
-                                    size="lg",
-                                    scale=1,
-                                    min_width=110,
-                                    elem_classes=["mu-browse-btn"],
-                                )
-                            target_name = gr.Dropdown(
-                                label="Target (es. M42, Andromeda, NGC 7000)",
-                                allow_custom_value=True,
-                                choices=_target_choices(""),
-                                info="Scrivi liberamente: suggerimenti dal catalogo offline mentre digiti (designazioni M/NGC e nomi comuni come 'Andromeda' o 'Orion Nebula').",
+                            dataset_path = gr.Textbox(
+                                label="Dataset path",
+                                placeholder="/path/to/dataset",
                             )
-                            target_coords_md = gr.Markdown("")
+                            target_name = gr.Textbox(
+                                label="Target (es. M42, NGC 7000)",
+                            )
                             with gr.Row():
                                 bortle_input = gr.Number(
                                     label="Bortle (1-9)",
@@ -2292,8 +2184,7 @@ def build_app() -> gr.Blocks:
 
                         with gr.Accordion("⟲ Riprendi sessione", open=False):
                             resume_id = gr.Textbox(
-                                label="Thread ID",
-                                placeholder="run-m42-...",
+                                label="Thread ID (es. run-m42-...)",
                             )
                             with gr.Row():
                                 resume_btn = gr.Button("Resume")
@@ -2761,10 +2652,12 @@ def build_app() -> gr.Blocks:
 
         # ── Event wiring ─────────────────────────────────────────────
 
-        # Settings applied reactively via .change() — immediate effect
-        autonomous_mode.change(fn=lambda v: set_autonomous(v), inputs=[autonomous_mode])
-        vlm_present.change(fn=lambda v: set_vlm_autonomous(v), inputs=[vlm_present])
-        vlm_retention.change(fn=lambda v: set_vlm_retention_max(int(v)), inputs=[vlm_retention])
+        # Settings applied reactively via .change() — immediate effect.
+        # Gradio 6 may deliver these values as list-wrapped payloads; each
+        # lambda normalizes with _first() before use.
+        autonomous_mode.change(fn=lambda v: set_autonomous(_first(v)), inputs=[autonomous_mode])
+        vlm_present.change(fn=lambda v: set_vlm_autonomous(_first(v)), inputs=[vlm_present])
+        vlm_retention.change(fn=lambda v: set_vlm_retention_max(int(_first(v))), inputs=[vlm_retention])
         llm_model.change(
             fn=_format_model_info,
             inputs=[llm_model],
@@ -2780,7 +2673,7 @@ def build_app() -> gr.Blocks:
         from muphrid.graph.hitl import set_hitl_tool_enabled
         for hitl_key, cb in _hitl_checkboxes.items():
             cb.change(
-                fn=lambda v, k=hitl_key: set_hitl_tool_enabled(k, v),
+                fn=lambda v, k=hitl_key: set_hitl_tool_enabled(k, bool(_first(v))),
                 inputs=[cb],
             )
 
@@ -2811,31 +2704,6 @@ def build_app() -> gr.Blocks:
             fn=select_candidate_from_gallery,
             inputs=[proposal_state, gallery, is_streaming_state],
             outputs=[approval_candidate],
-        )
-
-        # Target smart: while typing, show suggestions; on blur/selection,
-        # coordinate preview. When the dataset path changes, propose a target
-        # from the FITS headers (OBJECT/OBJNAME, or CRVAL coords). All handlers
-        # are defensive (never raise) and none writes back to the input that
-        # triggered them, so the UI cannot loop or freeze.
-        target_name.input(
-            fn=_target_choices,
-            inputs=[target_name],
-            outputs=[target_name],
-        )
-        target_name.blur(
-            fn=_target_coords_preview,
-            inputs=[target_name],
-            outputs=[target_coords_md],
-        )
-        dataset_path.change(
-            fn=_suggest_target_from_dataset,
-            inputs=[dataset_path],
-            outputs=[target_name],
-        ).then(
-            fn=_target_coords_preview,
-            inputs=[target_name],
-            outputs=[target_coords_md],
         )
 
         # Helpers to flip the streaming flag at the start and end of each
@@ -2869,14 +2737,6 @@ def build_app() -> gr.Blocks:
             outputs=[chatbot, activity, gallery, pool_gallery, variant_pool_state, proposal_state, session_state],
         ).then(
             fn=_stream_end, inputs=None, outputs=[is_streaming_state],
-        )
-
-        # Browse button: native folder dialog → fills the dataset path box.
-        browse_btn.click(
-            fn=_browse_dataset_folder,
-            inputs=[dataset_path],
-            outputs=[dataset_path],
-            show_progress="hidden",
         )
 
         # User feedback during HITL: lock controls → run handler → unlock.
