@@ -2047,6 +2047,23 @@ def build_app() -> gr.Blocks:
         border: 1px solid rgba(96, 156, 247, 0.35);
         margin-bottom: 0.4rem;
     }
+    /* ── Layout aggiuntivo (solo struttura, nessun cambio di tema) ── */
+    .mu-header h1 { margin: 0.2rem 0 0 !important; font-size: 1.6rem !important; letter-spacing: .02em; }
+    .mu-header p  { margin: 0 0 0.4rem !important; opacity: .65; }
+    .mu-panel {
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 10px;
+        padding: 0.6rem 0.75rem !important;
+        background: rgba(255, 255, 255, 0.02);
+    }
+    .mu-title h3 {
+        margin: 0.1rem 0 0.5rem !important;
+        font-size: 0.85rem !important;
+        text-transform: uppercase;
+        letter-spacing: .1em;
+        opacity: .7;
+    }
+    .mu-approve-btn { min-height: 46px; font-weight: 600; }    
     """
 
     # NOTE on css placement: in Gradio 6.0+, `css` was moved from
@@ -2081,535 +2098,521 @@ def build_app() -> gr.Blocks:
         # the reactive bindings.
         is_streaming_state = gr.State(False)
 
-        gr.Markdown("# Muphrid")
+                # ── Header ───────────────────────────────────────────────────
+        gr.Markdown(
+            "# 🔭 Muphrid\nAgente LLM per il post-processing astrofotografico",
+            elem_classes=["mu-header"],
+        )
 
-        # ── Processing tab ───────────────────────────────────────────
-        with gr.Tab("Processing"):
-            with gr.Row():
-                with gr.Accordion("Start New Session", open=True):
-                    with gr.Row():
-                        dataset_path = gr.Textbox(
-                            label="Dataset path",
-                            placeholder="/path/to/dataset",
-                            scale=3,
-                        )
-                        target_name = gr.Textbox(
-                            label="Target",
-                            placeholder="M42, NGC 7000, etc.",
-                            scale=2,
-                        )
-                    with gr.Row():
-                        bortle_input = gr.Number(
-                            label="Bortle (1-9)",
-                            value=None,
-                            minimum=None,
-                            maximum=9,
-                            precision=0,
-                        )
-                        sqm_input = gr.Number(
-                            label="SQM reading",
-                            value=None,
-                        )
-                        remove_stars_input = gr.Dropdown(
-                            label="Star removal",
-                            choices=[("Auto (ask via HITL)", "none"), ("Yes", "yes"), ("No", "no")],
-                            value="none",
-                        )
-                    start_btn = gr.Button("Start Processing", variant="primary")
+        with gr.Tabs():
+            # ══════════════════════════════════════════════════════════
+            # 1. WORKSPACE — tutto il lavoro operativo in un'unica vista
+            # ══════════════════════════════════════════════════════════
+            with gr.Tab("🛰️ Workspace"):
+                with gr.Row(equal_height=False):
 
-                with gr.Accordion("Resume Session", open=False):
-                    with gr.Row():
-                        resume_id = gr.Textbox(
-                            label="Thread ID",
-                            placeholder="run-m42-...",
-                            scale=3,
-                        )
-                        resume_btn = gr.Button("Resume", scale=1)
-                        confirm_resume_btn = gr.Button(
-                            "Confirm Resume", variant="stop", visible=False, scale=1,
-                        )
+                    # ── Colonna sinistra: SESSIONE ──────────────────────
+                    with gr.Column(scale=3, min_width=280, elem_classes=["mu-panel"]):
+                        gr.Markdown("### Sessione", elem_classes=["mu-title"])
 
-            with gr.Row(equal_height=True):
-                with gr.Column(scale=1):
-                    chatbot = gr.Chatbot(
-                        label="Muphrid",
-                        value=[], # explicit empty list — Gradio 6 Chatbot uses messages format
-                        height=600,
-                        buttons=["copy", "copy_all"],
-                    )
-                    # Pulsing "agent is working" banner. Lives BETWEEN the
-                    # message list and the input textbox so it's visually
-                    # adjacent to the control it locks. This matches the
-                    # Cursor / Claude.app pattern: the "thinking…" indicator
-                    # appears just above the input, where the user's eyes
-                    # already are when they're about to type. A banner at the
-                    # top of the column reads as a header and gets ignored
-                    # while the user looks at the bottom for the typing
-                    # affordance — exactly the wrong place to put the
-                    # "stop, controls are locked" signal.
-                    working_banner = gr.Markdown(
-                        "🔄 **Agent is working** — controls are locked while it iterates. "
-                        "Tool activity is shown on the right.",
-                        visible=False,
-                        elem_classes=["muphrid-working-banner"],
-                    )
-                    # ── Chat input ──────────────────────────────────────
-                    # Design notes (every detail here is a fix for an actual bug
-                    # we observed in HITL sessions, don't simplify without a
-                    # replacement plan):
-                    #
-                    # * lines=2 + submit_btn=True: with lines=1 the textbox
-                    # auto-submits on Enter, which silently consumed
-                    # rationale-in-progress when the user expected Enter to
-                    # insert a newline. Pairing lines>=2 with an explicit
-                    # submit button matches gr.ChatInterface and the
-                    # Cursor / Claude-coding-agent style: Enter for newline,
-                    # button (or Shift+Enter) to send.
-                    with gr.Row():
-                        msg_input = gr.Textbox(
-                            placeholder=(
-                                "Ask a question or request another iteration. "
-                                "Approval happens in the Proposal panel."
-                                " Shift+Enter or click Send."
-                            ),
-                            lines=2,
-                            max_lines=20,
-                            show_label=False,
-                            container=False,
-                            autoscroll=True,
-                            submit_btn=True,
-                            scale=10,
+                        with gr.Accordion("▶ Nuova sessione", open=True):
+                            dataset_path = gr.Textbox(
+                                label="Dataset path",
+                                placeholder="/path/to/dataset",
+                            )
+                            target_name = gr.Textbox(
+                                label="Target",
+                                placeholder="M42, NGC 7000, etc.",
+                            )
+                            with gr.Row():
+                                bortle_input = gr.Number(
+                                    label="Bortle (1-9)",
+                                    value=None,
+                                    minimum=None,
+                                    maximum=9,
+                                    precision=0,
+                                    min_width=90,
+                                )
+                                sqm_input = gr.Number(
+                                    label="SQM",
+                                    value=None,
+                                    min_width=90,
+                                )
+                            remove_stars_input = gr.Dropdown(
+                                label="Rimozione stelle",
+                                choices=[("Auto (ask via HITL)", "none"), ("Yes", "yes"), ("No", "no")],
+                                value="none",
+                            )
+                            start_btn = gr.Button("🚀 Avvia elaborazione", variant="primary")
+
+                        with gr.Accordion("⟲ Riprendi sessione", open=False):
+                            resume_id = gr.Textbox(
+                                label="Thread ID",
+                                placeholder="run-m42-...",
+                            )
+                            with gr.Row():
+                                resume_btn = gr.Button("Resume")
+                                confirm_resume_btn = gr.Button(
+                                    "Confirm Resume", variant="stop", visible=False,
+                                )
+
+                        with gr.Accordion("🔧 Attrezzatura (override metadati)", open=False):
+                            gr.Markdown(
+                                "*Lascia vuoto per rilevare automaticamente da FITS/EXIF.*"
+                            )
+                            pixel_size = gr.Number(
+                                label="Pixel size (µm)",
+                                value=equip_defaults.get("camera", {}).get("pixel_size_um"),
+                                info="Not in EXIF for any DSLR/mirrorless",
+                            )
+                            sensor_type = gr.Dropdown(
+                                label="Sensor type",
+                                choices=["", "bayer", "xtrans", "mono"],
+                                value=equip_defaults.get("camera", {}).get("sensor_type", ""),
+                                info="Required for X-Trans (Fuji) to enable 3-pass demosaic.",
+                            )
+                            focal_length = gr.Number(
+                                label="Focal length (mm)",
+                                value=equip_defaults.get("optics", {}).get("focal_length_mm"),
+                                info="Approximate value for plate solving. Measured value from plate solve takes precedence.",
+                            )
+
+                        with gr.Accordion("📝 Note di sessione", open=False):
+                            notes_input = gr.Textbox(
+                                label="Notes",
+                                info="Contesto libero inserito nel prompt iniziale dell'agente.",
+                                placeholder="Shot with Optolong L-eNhance duoband filter\nVery poor seeing — FWHM likely > 4px",
+                                lines=6,
+                                max_lines=20,
+                            )
+
+                    # ── Colonna centrale: REVISIONE + APPROVAZIONE ─────
+                    with gr.Column(scale=5, min_width=380, elem_classes=["mu-panel"]):
+                        gr.Markdown("### Revisione", elem_classes=["mu-title"])
+                        gallery = gr.Gallery(
+                            label="HITL Review / Presented Candidates",
+                            columns=2,
+                            height=460,
+                            allow_preview=True,
+                            buttons=["download"],
+                            object_fit="contain",
+                            interactive=False,
                         )
 
-                with gr.Column(scale=1):
-                    gallery = gr.Gallery(
-                        label="HITL Review / Presented Candidates",
-                        columns=2,
-                        height=400,
+                        # Pannello Proposal — corpo identico all'originale
+                        with gr.Group():
+                            @gr.render(inputs=[proposal_state, is_streaming_state])
+                            def render_proposal_panel(proposal, streaming):
+                                if streaming:
+                                    gr.Markdown(
+                                        "### Proposal\n*Agent is iterating — proposals will "
+                                        "be available for approval when it pauses.*"
+                                    )
+                                    return
+                                if not proposal:
+                                    gr.Markdown(
+                                        "### Proposal\n*Agent hasn't surfaced anything for "
+                                        "review at this gate yet. The workbench filmstrip "
+                                        "shows what it's been working on; chat with the "
+                                        "agent to ask it to present candidates.*"
+                                    )
+                                    return
+                                gr.Markdown(
+                                    f"### Proposal ({len(proposal)} for review)\n"
+                                    f"*Click a presented image above to select it, or choose "
+                                    f"by id below. Send questions or revision requests in chat.*"
+                                )
+                                artifact_entry = proposal[0] if proposal else {}
+                                proposal_rationale = (
+                                    artifact_entry.get("proposal_rationale", "") or ""
+                                ).strip()
+                                recommendation = artifact_entry.get("recommendation")
+                                tradeoffs = artifact_entry.get("tradeoffs", []) or []
+                                metric_highlights = artifact_entry.get("metric_highlights", {}) or {}
+                                summary_lines = []
+                                if recommendation:
+                                    summary_lines.append(f"**Recommended:** `{recommendation}`")
+                                    summary_lines.append(
+                                        "*Recommendation is advisory; any presented candidate "
+                                        "can be approved.*"
+                                    )
+                                if proposal_rationale:
+                                    summary_lines.append(f"> {proposal_rationale}")
+                                if tradeoffs:
+                                    summary_lines.append("**Tradeoffs**")
+                                    summary_lines.extend(f"- {t}" for t in tradeoffs)
+                                if metric_highlights:
+                                    bits = [f"{k}={v}" for k, v in metric_highlights.items()]
+                                    if bits:
+                                        summary_lines.append(
+                                            f"**Proposal metrics:** {' · '.join(bits)}"
+                                        )
+                                if summary_lines:
+                                    gr.Markdown("\n".join(summary_lines))
+                                for entry in proposal:
+                                    v = entry.get("variant", {}) or {}
+                                    rationale = entry.get("rationale", "") or ""
+                                    recommendation = entry.get("recommendation")
+                                    vid = v.get("id", "?")
+                                    label = v.get("label", "")
+                                    metrics = v.get("metrics", {}) or {}
+                                    metric_bits = []
+                                    for key in ("gradient_magnitude", "snr_estimate", "signal_coverage_pct"):
+                                        val = metrics.get(key)
+                                        if val is None:
+                                            continue
+                                        short = key.split("_")[0]
+                                        metric_bits.append(
+                                            f"{short}={val:.3f}" if isinstance(val, float) else f"{short}={val}"
+                                        )
+                                    metric_str = " · ".join(metric_bits)
+                                    with gr.Row():
+                                        desc = f"**{vid}** — {label}"
+                                        if metric_str:
+                                            desc += f" \n*{metric_str}*"
+                                        if rationale:
+                                            desc += f" \n> {rationale}"
+                                        if recommendation == vid:
+                                            desc += " \n`Recommended`"
+                                        gr.Markdown(desc)
+
+                        # Controlli di approvazione — subito sotto le immagini
+                        with gr.Group():
+                            gr.Markdown("### Approvazione", elem_classes=["mu-title"])
+                            approval_candidate = gr.Dropdown(
+                                label="Candidato selezionato (clicca un'immagine o scegli per id)",
+                                choices=[],
+                                value=None,
+                                interactive=False,
+                            )
+                            approval_note = gr.Textbox(
+                                label="Nota di approvazione (opzionale)",
+                                placeholder=(
+                                    "Why this candidate is approved, e.g. best gradient "
+                                    "balance without clipping. This is recorded with the "
+                                    "approval action, not sent as chat feedback."
+                                ),
+                                lines=2,
+                                max_lines=8,
+                                interactive=False,
+                            )
+                            approve_candidate_btn = gr.Button(
+                                "✅ Approva candidato selezionato",
+                                variant="primary",
+                                interactive=False,
+                                elem_classes=["mu-approve-btn"],
+                            )
+
+                    # ── Colonna destra: CONVERSAZIONE + LOG ─────────────
+                    with gr.Column(scale=5, min_width=380, elem_classes=["mu-panel"]):
+                        gr.Markdown("### Conversazione", elem_classes=["mu-title"])
+                        chatbot = gr.Chatbot(
+                            label="Muphrid",
+                            value=[],
+                            height=460,
+                            buttons=["copy", "copy_all"],
+                        )
+                        working_banner = gr.Markdown(
+                            "🔄 **Agent is working** — i controlli sono bloccati mentre itera. "
+                            "L'attività dei tool è nell'Activity Log qui sotto.",
+                            visible=False,
+                            elem_classes=["muphrid-working-banner"],
+                        )
+                        with gr.Row():
+                            msg_input = gr.Textbox(
+                                placeholder=(
+                                    "Ask a question or request another iteration. "
+                                    "Approval happens in the Proposal panel."
+                                    " Shift+Enter or click Send."
+                                ),
+                                lines=2,
+                                max_lines=20,
+                                show_label=False,
+                                container=False,
+                                autoscroll=True,
+                                submit_btn=True,
+                                scale=10,
+                            )
+                        with gr.Accordion("📜 Activity Log", open=True):
+                            activity = gr.Chatbot(
+                                show_label=False,
+                                height=240,
+                                buttons=[],
+                            )
+
+                # ── Riga inferiore: POOL a tutta larghezza ──────────────
+                with gr.Accordion("🧪 Agent Workbench / Pool", open=False):
+                    pool_gallery = gr.Gallery(
+                        label="Pool Filmstrip",
+                        columns=8,
+                        height=170,
                         allow_preview=True,
                         buttons=["download"],
                         object_fit="contain",
                         interactive=False,
                     )
-                    gr.Markdown("**Activity Log**")
-                    activity = gr.Chatbot(
-                        show_label=False,
-                        height=300,
-                        buttons=[],
-                    )
-
-            with gr.Accordion("Agent Workbench / Pool", open=False):
-                pool_gallery = gr.Gallery(
-                    label="Pool Filmstrip",
-                    columns=8,
-                    height=170,
-                    allow_preview=True,
-                    buttons=["download"],
-                    object_fit="contain",
-                    interactive=False,
-                )
-                gr.Markdown(
-                    "*Live workbench history for transparency/debugging. "
-                    "Images here are not approvable until the agent presents them for review.*"
-                )
-
-                # ── Pool details (read-only history) ──────────────────────────
-                # Every variant the agent has produced this segment, listed with
-                # its label and key metrics. NO Approve buttons here — this is
-                # status, not a control surface. The user can refer to variant
-                # ids in chat when asking questions or requesting iterations, but
-                # approval is only available from the Proposal panel.
-                #
-                # The panel populates passively as the agent runs HITL-mapped
-                # tools; nothing the agent does affects this panel directly.
-                @gr.render(inputs=variant_pool_state)
-                def render_pool_panel(variants):
-                    if not variants:
-                        gr.Markdown(
-                            "*No variants yet this segment. "
-                            "The pool fills automatically as the agent iterates.*"
-                        )
-                        return
-                    gr.Markdown(f"*{len(variants)} variant{'s' if len(variants) != 1 else ''} in the current workbench.*")
-                    for v in variants:
-                        vid = v.get("id", "?")
-                        label = v.get("label", "")
-                        metrics = v.get("metrics", {}) or {}
-                        metric_bits = []
-                        for key in ("gradient_magnitude", "snr_estimate", "signal_coverage_pct"):
-                            val = metrics.get(key)
-                            if val is None:
-                                continue
-                            short = key.split("_")[0]
-                            metric_bits.append(
-                                f"{short}={val:.3f}" if isinstance(val, float) else f"{short}={val}"
-                            )
-                        metric_str = " · ".join(metric_bits)
-                        desc = f"**{vid}** — {label}"
-                        if metric_str:
-                            desc += f" \n*{metric_str}*"
-                        gr.Markdown(desc)
-
-            # ── Proposal panel (the agent's curation, with Approve buttons) ──
-            # Driven by `proposal_state`, which the streaming layer
-            # populates from the ReviewSession proposal artifact.
-            #
-            # Empty until the agent calls present_for_review. The
-            # empty-state message is the explicit signal that the agent
-            # has not yet curated a candidate — the human's path forward
-            # is to chat with the agent ("which one do you recommend?")
-            # rather than reach for a UI shortcut.
-            #
-            # Each entry is a dict {"variant": Variant, "rationale": str,
-            # "presented_at": str}. Per-variant attribution: each variant
-            # shows the rationale it was presented with, so the agent's
-            # iterative reasoning is visible alongside each candidate.
-            #
-            # Approval controls live outside this dynamic render block.
-            # The render block is display-only; the fixed controls below
-            # avoid stale Gradio fn_index handlers when proposal_state redraws.
-            with gr.Group():
-                @gr.render(inputs=[proposal_state, is_streaming_state])
-                def render_proposal_panel(proposal, streaming):
-                    if streaming:
-                        gr.Markdown(
-                            "### Proposal\n*Agent is iterating — proposals will "
-                            "be available for approval when it pauses.*"
-                        )
-                        return
-                    if not proposal:
-                        gr.Markdown(
-                            "### Proposal\n*Agent hasn't surfaced anything for "
-                            "review at this gate yet. The workbench filmstrip "
-                            "shows what it's been working on; chat with the "
-                            "agent to ask it to present candidates.*"
-                        )
-                        return
                     gr.Markdown(
-                        f"### Proposal ({len(proposal)} for review)\n"
-                        f"*Click a presented image above to select it, or choose "
-                        f"by id below. Send questions or revision requests in chat.*"
+                        "*Live workbench history for transparency/debugging. "
+                        "Images here are not approvable until the agent presents them for review.*"
                     )
-                    artifact_entry = proposal[0] if proposal else {}
-                    proposal_rationale = (
-                        artifact_entry.get("proposal_rationale", "") or ""
-                    ).strip()
-                    recommendation = artifact_entry.get("recommendation")
-                    tradeoffs = artifact_entry.get("tradeoffs", []) or []
-                    metric_highlights = artifact_entry.get("metric_highlights", {}) or {}
-                    summary_lines = []
-                    if recommendation:
-                        summary_lines.append(f"**Recommended:** `{recommendation}`")
-                        summary_lines.append(
-                            "*Recommendation is advisory; any presented candidate "
-                            "can be approved.*"
-                        )
-                    if proposal_rationale:
-                        summary_lines.append(f"> {proposal_rationale}")
-                    if tradeoffs:
-                        summary_lines.append("**Tradeoffs**")
-                        summary_lines.extend(f"- {t}" for t in tradeoffs)
-                    if metric_highlights:
-                        bits = [f"{k}={v}" for k, v in metric_highlights.items()]
-                        if bits:
-                            summary_lines.append(
-                                f"**Proposal metrics:** {' · '.join(bits)}"
+
+                    @gr.render(inputs=variant_pool_state)
+                    def render_pool_panel(variants):
+                        if not variants:
+                            gr.Markdown(
+                                "*No variants yet this segment. "
+                                "The pool fills automatically as the agent iterates.*"
                             )
-                    if summary_lines:
-                        gr.Markdown("\n".join(summary_lines))
-                    for entry in proposal:
-                        v = entry.get("variant", {}) or {}
-                        rationale = entry.get("rationale", "") or ""
-                        recommendation = entry.get("recommendation")
-                        vid = v.get("id", "?")
-                        label = v.get("label", "")
-                        metrics = v.get("metrics", {}) or {}
-                        metric_bits = []
-                        for key in ("gradient_magnitude", "snr_estimate", "signal_coverage_pct"):
-                            val = metrics.get(key)
-                            if val is None:
-                                continue
-                            short = key.split("_")[0]
-                            metric_bits.append(
-                                f"{short}={val:.3f}" if isinstance(val, float) else f"{short}={val}"
-                            )
-                        metric_str = " · ".join(metric_bits)
-                        with gr.Row():
+                            return
+                        gr.Markdown(f"*{len(variants)} variant{'s' if len(variants) != 1 else ''} in the current workbench.*")
+                        for v in variants:
+                            vid = v.get("id", "?")
+                            label = v.get("label", "")
+                            metrics = v.get("metrics", {}) or {}
+                            metric_bits = []
+                            for key in ("gradient_magnitude", "snr_estimate", "signal_coverage_pct"):
+                                val = metrics.get(key)
+                                if val is None:
+                                    continue
+                                short = key.split("_")[0]
+                                metric_bits.append(
+                                    f"{short}={val:.3f}" if isinstance(val, float) else f"{short}={val}"
+                                )
+                            metric_str = " · ".join(metric_bits)
                             desc = f"**{vid}** — {label}"
                             if metric_str:
                                 desc += f" \n*{metric_str}*"
-                            if rationale:
-                                desc += f" \n> {rationale}"
-                            if recommendation == vid:
-                                desc += " \n`Recommended`"
                             gr.Markdown(desc)
 
-            with gr.Group():
-                gr.Markdown("### Approval")
-                approval_candidate = gr.Dropdown(
-                    label="Selected candidate (click image above or choose by id)",
-                    choices=[],
-                    value=None,
-                    interactive=False,
-                )
-                approval_note = gr.Textbox(
-                    label="Approval note (optional)",
-                    placeholder=(
-                        "Why this candidate is approved, e.g. best gradient "
-                        "balance without clipping. This is recorded with the "
-                        "approval action, not sent as chat feedback."
-                    ),
-                    lines=2,
-                    max_lines=8,
-                    interactive=False,
-                )
-                approve_candidate_btn = gr.Button(
-                    "Approve selected candidate",
-                    variant="primary",
-                    interactive=False,
-                )
+            # ══════════════════════════════════════════════════════════
+            # 2. IMPOSTAZIONI — HITL, modello e limiti riuniti
+            # ══════════════════════════════════════════════════════════
+            with gr.Tab("⚙️ Impostazioni"):
+                with gr.Tabs():
 
-        # ── Session Notes tab ────────────────────────────────────────
-        with gr.Tab("Session Notes"):
-            gr.Markdown(
-                "Free-text context injected into the agent's initial prompt. "
-                "Use for anything that affects processing but isn't captured elsewhere. "
-                "Leave empty if not needed."
-            )
-            notes_input = gr.Textbox(
-                label="Notes",
-                placeholder="Shot with Optolong L-eNhance duoband filter\nVery poor seeing — FWHM likely > 4px",
-                lines=10,
-                max_lines=20,
-            )
+                    # ── 2a. Revisione umana (HITL) ──────────────────────
+                    with gr.Tab("Revisione umana (HITL)"):
+                        with gr.Row(equal_height=False):
+                            with gr.Column(scale=1, min_width=300, elem_classes=["mu-panel"]):
+                                gr.Markdown("### Modalità", elem_classes=["mu-title"])
+                                autonomous_mode = gr.Checkbox(
+                                    label="Autonomous mode (skip all HITL)",
+                                    value=hitl_defaults.get("autonomous", False),
+                                )
 
-        # ── Equipment tab ────────────────────────────────────────────
-        with gr.Tab("Equipment"):
-            gr.Markdown(
-                "Override values that can't be read from file metadata. "
-                "Leave empty to auto-detect from FITS headers or EXIF."
-            )
-            pixel_size = gr.Number(
-                label="Pixel size (um)",
-                value=equip_defaults.get("camera", {}).get("pixel_size_um"),
-                info="Not in EXIF for any DSLR/mirrorless",
-            )
-            sensor_type = gr.Dropdown(
-                label="Sensor type",
-                choices=["", "bayer", "xtrans", "mono"],
-                value=equip_defaults.get("camera", {}).get("sensor_type", ""),
-                info="Required for X-Trans (Fuji) to enable 3-pass demosaic.",
-            )
-            focal_length = gr.Number(
-                label="Focal length (mm)",
-                value=equip_defaults.get("optics", {}).get("focal_length_mm"),
-                info="Approximate value for plate solving. Measured value from plate solve takes precedence.",
-            )
+                                gr.Markdown("### Silent-Tool Backstop", elem_classes=["mu-title"])
+                                max_silent_hitl = gr.Number(
+                                    label="Max silent HITL tools before forced interrupt",
+                                    value=env_defaults["max_silent_hitl_tools"],
+                                    precision=0,
+                                    info="3 fits a typical 3-variant comparison; lower = more interrupts.",
+                                )
+                                with gr.Accordion("ℹ️ Come funziona", open=False):
+                                    gr.Markdown(
+                                        "During an active HITL conversation, the agent normally re-runs "
+                                        "tools and narrates the comparison before the next interrupt fires "
+                                        "— that's how multi-variant comparisons work. But an agent that "
+                                        "never pauses to narrate can string together many tool calls while "
+                                        "the human is locked out. This backstop forces an interrupt after N "
+                                        "HITL-mapped tools have run since the agent last spoke. "
+                                        "Set to 0 to disable."
+                                    )
 
-        # ── HITL Config tab ──────────────────────────────────────────
-        with gr.Tab("HITL Config"):
-            gr.Markdown("Control which pipeline steps pause for human review.")
-            autonomous_mode = gr.Checkbox(
-                label="Autonomous mode (skip all HITL)",
-                value=hitl_defaults.get("autonomous", False),
-            )
+                                gr.Markdown("### VLM (Visual Language Model)", elem_classes=["mu-title"])
+                                vlm_present = gr.Checkbox(
+                                    label="VLM autonomous (agent sees the working image outside of HITL too)",
+                                    value=hitl_defaults.get("vlm_autonomous", True),
+                                )
+                                vlm_retention = gr.Number(
+                                    label="VLM retention cap (images)",
+                                    value=hitl_defaults.get("vlm_retention_max_images", 8),
+                                    precision=0,
+                                    minimum=1,
+                                    maximum=64,
+                                    info=(
+                                        "Sliding-window cap on the number of images retained in the agent's "
+                                        "view. Active HITL gate variants are always shown in addition to "
+                                        "this cap."
+                                    ),
+                                )
+                                with gr.Accordion("ℹ️ Come funziona", open=False):
+                                    gr.Markdown(
+                                        "Preview images are injected as base64 into the agent's context so "
+                                        "it can visually reason about results. VLM is always on during HITL "
+                                        "conversations — collaboration on images requires the model to see "
+                                        "what you're referencing. The autonomous toggle controls whether "
+                                        "the agent has visual access outside HITL gates as well."
+                                    )
 
-            gr.Markdown("### Silent-Tool Backstop")
-            gr.Markdown(
-                "During an active HITL conversation, the agent normally re-runs "
-                "tools and narrates the comparison before the next interrupt fires "
-                "— that's how multi-variant comparisons work. But an agent that "
-                "never pauses to narrate can string together many tool calls while "
-                "the human is locked out. This backstop forces an interrupt after N "
-                "HITL-mapped tools have run since the agent last spoke. "
-                "Set to 0 to disable."
-            )
-            max_silent_hitl = gr.Number(
-                label="Max silent HITL tools before forced interrupt",
-                value=env_defaults["max_silent_hitl_tools"],
-                precision=0,
-                info="3 fits a typical 3-variant comparison; lower = more interrupts.",
-            )
-            gr.Markdown("### VLM (Visual Language Model)")
-            gr.Markdown(
-                "Preview images are injected as base64 into the agent's context so "
-                "it can visually reason about results. VLM is always on during HITL "
-                "conversations — collaboration on images requires the model to see "
-                "what you're referencing. The autonomous toggle controls whether "
-                "the agent has visual access outside HITL gates as well."
-            )
-            vlm_present = gr.Checkbox(
-                label="VLM autonomous (agent sees the working image outside of HITL too)",
-                value=hitl_defaults.get("vlm_autonomous", True),
-            )
-            vlm_retention = gr.Number(
-                label="VLM retention cap (images)",
-                value=hitl_defaults.get("vlm_retention_max_images", 8),
-                precision=0,
-                minimum=1,
-                maximum=64,
-                info=(
-                    "Sliding-window cap on the number of images retained in the agent's "
-                    "view. Active HITL gate variants are always shown in addition to "
-                    "this cap."
-                ),
-            )
-            gr.Markdown("### Per-tool HITL checkpoints")
-            gr.Markdown("Choose where to get involved. Every tool can be toggled independently.")
+                            with gr.Column(scale=2, min_width=420, elem_classes=["mu-panel"]):
+                                gr.Markdown("### Checkpoint per tool", elem_classes=["mu-title"])
+                                gr.Markdown("*Scegli dove vuoi intervenire. Ogni tool è indipendente.*")
 
-            # Build all HITL checkboxes from the config, grouped by phase
-            _hitl_checkboxes = {}
+                                _hitl_checkboxes = {}
 
-            def _hitl_cb(key, label, default=False):
-                cb = gr.Checkbox(label=label, value=hitl_tools.get(key, {}).get("enabled", default))
-                _hitl_checkboxes[key] = cb
-                return cb
+                                def _hitl_cb(key, label, default=False):
+                                    cb = gr.Checkbox(label=label, value=hitl_tools.get(key, {}).get("enabled", default))
+                                    _hitl_checkboxes[key] = cb
+                                    return cb
 
-            gr.Markdown("**Calibration**")
-            _hitl_cb("build_masters", "build_masters Master Frame Diagnostics")
-            _hitl_cb("convert_sequence", "convert_sequence Sequence Conversion")
-            _hitl_cb("calibrate", "calibrate Calibration")
-            gr.Markdown("**Registration**")
-            _hitl_cb("siril_register", "siril_register Registration")
-            gr.Markdown("**Analysis**")
-            _hitl_cb("analyze_frames", "analyze_frames Frame Analysis")
-            gr.Markdown("**Stacking**")
-            _hitl_cb("select_frames", "select_frames Frame Selection")
-            _hitl_cb("siril_stack", "siril_stack Stack Results")
-            _hitl_cb("auto_crop", "auto_crop Auto Crop")
-            gr.Markdown("**Linear**")
-            _hitl_cb("remove_gradient", "remove_gradient Gradient Removal", default=True)
-            _hitl_cb("color_calibrate", "color_calibrate Color Calibration")
-            _hitl_cb("remove_green_noise", "remove_green_noise Green Noise Removal")
-            _hitl_cb("noise_reduction", "noise_reduction Noise Reduction")
-            _hitl_cb("deconvolution", "deconvolution Deconvolution")
-            gr.Markdown("**Stretch**")
-            _hitl_cb("stretch_image", "stretch_image Stretch", default=True)
-            gr.Markdown("**Non-linear**")
-            _hitl_cb("star_removal", "star_removal Star Removal")
-            _hitl_cb("curves_adjust", "curves_adjust Curves", default=True)
-            _hitl_cb("local_contrast_enhance", "local_contrast_enhance Local Contrast")
-            _hitl_cb("saturation_adjust", "saturation_adjust Saturation")
-            _hitl_cb("star_restoration", "star_restoration Star Restoration", default=True)
-            _hitl_cb("create_mask", "create_mask Mask Creation")
-            _hitl_cb("reduce_stars", "reduce_stars Star Reduction")
-            _hitl_cb("multiscale_process", "multiscale_process Multiscale Sharpening")
-            _hitl_cb("selective_star_reblend", "selective_star_reblend Selective Star Reblend")
-            _hitl_cb("enhance_star_color", "enhance_star_color Enhance Star Color")
-            gr.Markdown("**Export**")
-            _hitl_cb("export_final", "export_final Final Export Review", default=True)
+                                with gr.Row(equal_height=False):
+                                    with gr.Column(min_width=200):
+                                        gr.Markdown("**Calibration**")
+                                        _hitl_cb("build_masters", "build_masters Master Frame Diagnostics")
+                                        _hitl_cb("convert_sequence", "convert_sequence Sequence Conversion")
+                                        _hitl_cb("calibrate", "calibrate Calibration")
+                                        gr.Markdown("**Registration**")
+                                        _hitl_cb("siril_register", "siril_register Registration")
+                                        gr.Markdown("**Analysis**")
+                                        _hitl_cb("analyze_frames", "analyze_frames Frame Analysis")
+                                        gr.Markdown("**Stacking**")
+                                        _hitl_cb("select_frames", "select_frames Frame Selection")
+                                        _hitl_cb("siril_stack", "siril_stack Stack Results")
+                                        _hitl_cb("auto_crop", "auto_crop Auto Crop")
+                                    with gr.Column(min_width=200):
+                                        gr.Markdown("**Linear**")
+                                        _hitl_cb("remove_gradient", "remove_gradient Gradient Removal", default=True)
+                                        _hitl_cb("color_calibrate", "color_calibrate Color Calibration")
+                                        _hitl_cb("remove_green_noise", "remove_green_noise Green Noise Removal")
+                                        _hitl_cb("noise_reduction", "noise_reduction Noise Reduction")
+                                        _hitl_cb("deconvolution", "deconvolution Deconvolution")
+                                        gr.Markdown("**Stretch**")
+                                        _hitl_cb("stretch_image", "stretch_image Stretch", default=True)
+                                        gr.Markdown("**Export**")
+                                        _hitl_cb("export_final", "export_final Final Export Review", default=True)
+                                    with gr.Column(min_width=200):
+                                        gr.Markdown("**Non-linear**")
+                                        _hitl_cb("star_removal", "star_removal Star Removal")
+                                        _hitl_cb("curves_adjust", "curves_adjust Curves", default=True)
+                                        _hitl_cb("local_contrast_enhance", "local_contrast_enhance Local Contrast")
+                                        _hitl_cb("saturation_adjust", "saturation_adjust Saturation")
+                                        _hitl_cb("star_restoration", "star_restoration Star Restoration", default=True)
+                                        _hitl_cb("create_mask", "create_mask Mask Creation")
+                                        _hitl_cb("reduce_stars", "reduce_stars Star Reduction")
+                                        _hitl_cb("multiscale_process", "multiscale_process Multiscale Sharpening")
+                                        _hitl_cb("selective_star_reblend", "selective_star_reblend Selective Star Reblend")
+                                        _hitl_cb("enhance_star_color", "enhance_star_color Enhance Star Color")
 
-        # ── Model & Limits tab ───────────────────────────────────────
-        with gr.Tab("Model & Limits"):
-            gr.Markdown("### Model")
+                    # ── 2b. Modello ─────────────────────────────────────
+                    with gr.Tab("Modello"):
+                        with gr.Column(elem_classes=["mu-panel"]):
+                            def _ollama_choices() -> tuple[list[str], str]:
+                                """Query Ollama live; return (choices, status message)."""
+                                from muphrid.config import list_ollama_models, OllamaUnavailable
+                                try:
+                                    models = list_ollama_models()
+                                except OllamaUnavailable as exc:
+                                    return [], str(exc)
+                                if not models:
+                                    return [], "Ollama raggiungibile ma nessun modello installato (ollama pull <modello>)."
+                                choices = [f"{m['name']} — {m['size_gb']} GB" for m in models]
+                                return choices, f"{len(models)} modelli installati su Ollama."
 
-            def _ollama_choices() -> tuple[list[str], str]:
-                """Query Ollama live; return (choices, status message)."""
-                from muphrid.config import list_ollama_models, OllamaUnavailable
-                try:
-                    models = list_ollama_models()
-                except OllamaUnavailable as exc:
-                    return [], str(exc)
-                if not models:
-                    return [], "Ollama raggiungibile ma nessun modello installato (ollama pull <modello>)."
-                choices = [f"{m['name']} — {m['size_gb']} GB" for m in models]
-                return choices, f"{len(models)} modelli installati su Ollama."
+                            def _ollama_dropdown_choices():
+                                choices, msg = _ollama_choices()
+                                return gr.update(choices=choices, value=choices[0].split(" — ")[0] if choices else None), msg
 
-            def _ollama_dropdown_choices():
-                choices, msg = _ollama_choices()
-                return gr.update(choices=choices, value=choices[0].split(" — ")[0] if choices else None), msg
+                            ollama_choices, ollama_status = _ollama_choices()
+                            initial_value = env_defaults["llm_model"]
+                            if not initial_value and ollama_choices:
+                                initial_value = ollama_choices[0].split(" — ")[0]
 
-            # Dropdown entries carry a size suffix; _strip_model_label (module
-            # level, above _apply_ui_settings) inverts this format.
-            ollama_choices, ollama_status = _ollama_choices()
-            initial_value = env_defaults["llm_model"]
-            if not initial_value and ollama_choices:
-                # LLM_MODEL not set: default to the first Ollama model found.
-                initial_value = ollama_choices[0].split(" — ")[0]
-            llm_model = gr.Dropdown(
-                label="LLM Model",
-                choices=ollama_choices if ollama_choices else [
-                    "moonshotai/Kimi-K2.6", "deepseek-ai/DeepSeek-V3.1", "claude-sonnet-4-6",
-                ],
-                value=initial_value,
-                allow_custom_value=True,
-                info="Modelli letti in tempo reale da Ollama. Se Ollama è spento appaiono solo i modelli cloud; premi 'Aggiorna modelli' dopo aver avviato Ollama. Puoi anche digitare un nome a mano.",
-            )
-            model_status = gr.Markdown(ollama_status or "")
-            with gr.Row():
-                refresh_models = gr.Button("🔄 Aggiorna modelli")
-            model_info = gr.Markdown(_format_model_info(env_defaults["llm_model"]))
+                            with gr.Row(equal_height=True):
+                                llm_model = gr.Dropdown(
+                                    label="LLM Model",
+                                    choices=ollama_choices if ollama_choices else [
+                                        "moonshotai/Kimi-K2.6", "deepseek-ai/DeepSeek-V3.1", "claude-sonnet-4-6",
+                                    ],
+                                    value=initial_value,
+                                    allow_custom_value=True,
+                                    info="Modelli letti in tempo reale da Ollama. Se Ollama è spento appaiono solo i modelli cloud; premi 'Aggiorna modelli' dopo aver avviato Ollama. Puoi anche digitare un nome a mano.",
+                                    scale=4,
+                                )
+                                refresh_models = gr.Button("🔄 Aggiorna modelli", scale=1)
+                            model_status = gr.Markdown(ollama_status or "")
+                            model_info = gr.Markdown(_format_model_info(env_defaults["llm_model"]))
 
-            gr.Markdown("### Safety Limits")
-            with gr.Row():
-                recursion_limit = gr.Number(
-                    label="Recursion limit",
-                    value=env_defaults["recursion_limit"],
-                    precision=0,
-                    info=(
-                        "Max LangGraph node transitions per stream() call. "
-                        "~4 ticks per tool call plus ~6–10 extra per HITL gate "
-                        "and ~4 per feedback round. 200 covers a typical run "
-                        "with 4–6 gates and some iteration; bump to 300 for "
-                        "heavy iteration."
-                    ),
-                )
-                max_tools_phase = gr.Number(
-                    label="Max tools per phase (default)",
-                    value=env_defaults["max_tools_per_phase"],
-                    precision=0,
-                    info="Global default. Per-phase overrides below. 0 = unlimited.",
-                )
-            with gr.Row():
-                max_consecutive = gr.Number(
-                    label="Max identical tool calls per segment",
-                    value=env_defaults["max_consecutive_same_tool"],
-                    precision=0,
-                    info=(
-                        "Hard fail if agent calls a tool with identical args N times "
-                        "within the current segment (since last human input or phase advance). "
-                        "Counts interleaved repeats, not just strictly consecutive. 0 = disabled."
-                    ),
-                )
-                max_nudges = gr.Number(
-                    label="Max autonomous nudges",
-                    value=env_defaults["max_autonomous_nudges"],
-                    precision=0,
-                    info="Max consecutive text-only responses before failing.",
-                )
+                    # ── 2c. Limiti e comportamento ──────────────────────
+                    with gr.Tab("Limiti e comportamento"):
+                        with gr.Row(equal_height=False):
+                            with gr.Column(scale=2, elem_classes=["mu-panel"]):
+                                gr.Markdown("### Safety Limits", elem_classes=["mu-title"])
+                                with gr.Row():
+                                    recursion_limit = gr.Number(
+                                        label="Recursion limit",
+                                        value=env_defaults["recursion_limit"],
+                                        precision=0,
+                                        info=(
+                                            "Max LangGraph node transitions per stream() call. "
+                                            "~4 ticks per tool call plus ~6–10 extra per HITL gate "
+                                            "and ~4 per feedback round. 200 covers a typical run "
+                                            "with 4–6 gates and some iteration; bump to 300 for "
+                                            "heavy iteration."
+                                        ),
+                                    )
+                                    max_tools_phase = gr.Number(
+                                        label="Max tools per phase (default)",
+                                        value=env_defaults["max_tools_per_phase"],
+                                        precision=0,
+                                        info="Global default. Per-phase overrides below. 0 = unlimited.",
+                                    )
+                                with gr.Row():
+                                    max_consecutive = gr.Number(
+                                        label="Max identical tool calls per segment",
+                                        value=env_defaults["max_consecutive_same_tool"],
+                                        precision=0,
+                                        info=(
+                                            "Hard fail if agent calls a tool with identical args N times "
+                                            "within the current segment (since last human input or phase advance). "
+                                            "Counts interleaved repeats, not just strictly consecutive. 0 = disabled."
+                                        ),
+                                    )
+                                    max_nudges = gr.Number(
+                                        label="Max autonomous nudges",
+                                        value=env_defaults["max_autonomous_nudges"],
+                                        precision=0,
+                                        info="Max consecutive text-only responses before failing.",
+                                    )
 
-            gr.Markdown("### Per-Phase Overrides")
-            gr.Markdown(
-                "Override the global default for phases that need more headroom. "
-                "Preprocessing phases use the global default (tool gating limits their scope). "
-                "Fine-grained control in `processing.toml`."
-            )
-            with gr.Row():
-                phase_linear = gr.Number(label="Linear", value=env_defaults["max_tools_linear"], precision=0)
-                phase_stretch = gr.Number(label="Stretch", value=env_defaults["max_tools_stretch"], precision=0)
-                phase_nonlinear = gr.Number(label="Non-linear", value=env_defaults["max_tools_nonlinear"], precision=0)
+                                gr.Markdown("### Per-Phase Overrides", elem_classes=["mu-title"])
+                                gr.Markdown(
+                                    "*Override the global default for phases that need more headroom. "
+                                    "Preprocessing phases use the global default. "
+                                    "Fine-grained control in `processing.toml`.*"
+                                )
+                                with gr.Row():
+                                    phase_linear = gr.Number(label="Linear", value=env_defaults["max_tools_linear"], precision=0)
+                                    phase_stretch = gr.Number(label="Stretch", value=env_defaults["max_tools_stretch"], precision=0)
+                                    phase_nonlinear = gr.Number(label="Non-linear", value=env_defaults["max_tools_nonlinear"], precision=0)
 
-            gr.Markdown("### Behavior")
-            cleanup_runs = gr.Checkbox(
-                label="Clean up previous runs on fresh ingest",
-                value=env_defaults["cleanup_previous_runs"],
-                info="Delete previous run folders (runs/*) when starting a new session.",
-            )
-            prune_analysis = gr.Checkbox(
-                label="Prune phase analysis from context",
-                value=env_defaults["prune_phase_analysis"],
-                info="Remove analyze_image outputs from completed phases to save context window.",
-            )
+                            with gr.Column(scale=1, elem_classes=["mu-panel"]):
+                                gr.Markdown("### Behavior", elem_classes=["mu-title"])
+                                cleanup_runs = gr.Checkbox(
+                                    label="Clean up previous runs on fresh ingest",
+                                    value=env_defaults["cleanup_previous_runs"],
+                                    info="Delete previous run folders (runs/*) when starting a new session.",
+                                )
+                                prune_analysis = gr.Checkbox(
+                                    label="Prune phase analysis from context",
+                                    value=env_defaults["prune_phase_analysis"],
+                                    info="Remove analyze_image outputs from completed phases to save context window.",
+                                )
 
-        with gr.Tab("Sistema"):
-            gr.Markdown(
-                "### Stato del sistema\n"
-                "Hardware rilevato al runtime, strumenti esterni e impostazioni "
-                "effettive per ogni strumento AI."
-            )
-            system_md = gr.Markdown(_system_report_md(), label="Stato sistema")
-            refresh_system = gr.Button("🔄 Aggiorna stato sistema")
-            refresh_system.click(fn=lambda: _system_report_md(), outputs=[system_md])
+            # ══════════════════════════════════════════════════════════
+            # 3. SISTEMA — invariato nei contenuti
+            # ══════════════════════════════════════════════════════════
+            with gr.Tab("🖥️ Sistema"):
+                with gr.Column(elem_classes=["mu-panel"]):
+                    with gr.Row(equal_height=True):
+                        gr.Markdown(
+                            "### Stato del sistema\n"
+                            "Hardware rilevato al runtime, strumenti esterni e impostazioni "
+                            "effettive per ogni strumento AI.",
+                        )
+                        refresh_system = gr.Button("🔄 Aggiorna stato sistema", scale=0)
+                    system_md = gr.Markdown(_system_report_md(), label="Stato sistema")
+                    refresh_system.click(fn=lambda: _system_report_md(), outputs=[system_md])
+
 
         # ── Event wiring ─────────────────────────────────────────────
 
