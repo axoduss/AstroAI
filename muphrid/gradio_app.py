@@ -2121,8 +2121,7 @@ def build_app() -> gr.Blocks:
                                 placeholder="/path/to/dataset",
                             )
                             target_name = gr.Textbox(
-                                label="Target",
-                                placeholder="M42, NGC 7000, etc.",
+                                label="Target (es. M42, NGC 7000)",
                             )
                             with gr.Row():
                                 bortle_input = gr.Number(
@@ -2147,8 +2146,7 @@ def build_app() -> gr.Blocks:
 
                         with gr.Accordion("⟲ Riprendi sessione", open=False):
                             resume_id = gr.Textbox(
-                                label="Thread ID",
-                                placeholder="run-m42-...",
+                                label="Thread ID (es. run-m42-...)",
                             )
                             with gr.Row():
                                 resume_btn = gr.Button("Resume")
