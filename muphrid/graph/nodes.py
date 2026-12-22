@@ -822,8 +822,18 @@ def _check_stuck_loop(messages: list, tool_effects: dict | None = None) -> None:
     noop_tool_call_ids: set[str] = set()
     error_tool_call_ids: set[str] = set()
     last_error_detail: str = ""  # most recent in-segment tool error, for the abort message
-    # Index of the last failing ToolMessage in the transcript (before any
-    # segment trimming) — used to detect the closed-segment case below.
+    # Only the LAST contiguous block of failing ToolMessages counts as live
+    # errors. Everything before it is history: any error that has been
+    # followed by ANY further message (a successful tool result, the agent's
+    # analysis text, present_for_review opening the HITL gate, a human
+    # message) was already reacted to by a previous tick/run and must never
+    # re-count — not on the live path and not on the approve-after-resume
+    # path, where the restored transcript ends with the human's approval
+    # message and every historical error sits behind it. A genuinely stuck
+    # agent still trips: its failing ToolMessages ARE the tail of the
+    # transcript (nothing has reacted to the latest failure yet), so the
+    # whole interleaved retry block collapses into one `{name, effect=error}`
+    # counter exactly as before.
     last_error_idx = -1
     for idx, msg in enumerate(messages):
         if (
@@ -834,35 +844,44 @@ def _check_stuck_loop(messages: list, tool_effects: dict | None = None) -> None:
             )
         ):
             last_error_idx = idx
-    # A trailing error block followed by the agent's concluding text
-    # (text-only AIMessage(s), no tool calls) belongs to a CLOSED segment:
-    # the previous run already reacted to those failures, reported them to
-    # the human (e.g. presented variants for review) and ended its turn
-    # (HITL gate, restart). The resumed tick starts fresh — those errors are
-    # history, not evidence of a new loop. Contrast with the live case the
-    # counter must still catch: when the agent is genuinely stuck, the
-    # transcript ends on the failing ToolMessage itself — no concluding text
-    # has been produced yet, so the errors count.
-    trailing_error_ids: set[str] = set()
-    if last_error_idx >= 0 and last_error_idx >= segment_start:
+    live_error_ids: set[str] = set()
+    old_error_ids: set[str] = set()
+    if last_error_idx >= 0:
+        # A failure is HISTORY (already reacted to, must not block an
+        # approve/resume) when SOMETHING REACTED AFTER it: the agent's own
+        # concluding text, a successful tool result (including
+        # present_for_review opening the HITL gate), or a new human message.
+        # The natural reaction point is the LAST error in the transcript: if
+        # the transcript's tail after it shows any reaction, the whole
+        # in-segment error block belongs to a closed turn. If nothing
+        # follows the last failing ToolMessage, the agent is genuinely
+        # stuck — the errors are live and count.
         concluded = False
         for msg in messages[last_error_idx + 1:]:
             if isinstance(msg, AIMessage) and not msg.tool_calls:
                 if text_content(msg.content).strip():
                     concluded = True
                     break
-            elif isinstance(msg, (HumanMessage, ToolMessage)):
-                # Activity (a new direction, a further tool result) after the
-                # last failure: the failures are followed by more work, so
-                # they are not a concluded turn either way — leave the
-                # decision to the segment boundary and the count below.
+            elif isinstance(msg, ToolMessage) and not _tool_message_is_error(
+                msg, msg.content if isinstance(msg.content, str) else ""
+            ):
+                concluded = True
+                break
+            elif isinstance(msg, HumanMessage):
+                concluded = True
                 break
         if concluded:
-            for msg in messages[last_error_idx:]:
-                if isinstance(msg, ToolMessage):
+            for msg in messages[segment_start:]:
+                if (
+                    isinstance(msg, ToolMessage)
+                    and getattr(msg, "name", None) != "advance_phase"
+                    and _tool_message_is_error(
+                        msg, msg.content if isinstance(msg.content, str) else ""
+                    )
+                ):
                     tc_id = getattr(msg, "tool_call_id", None)
                     if tc_id:
-                        trailing_error_ids.add(tc_id)
+                        old_error_ids.add(tc_id)
 
     for msg in messages[segment_start:]:
         if not isinstance(msg, ToolMessage):
@@ -871,8 +890,9 @@ def _check_stuck_loop(messages: list, tool_effects: dict | None = None) -> None:
             continue
         tc_id = getattr(msg, "tool_call_id", None)
         content = msg.content if isinstance(msg.content, str) else ""
-        if tc_id in trailing_error_ids:
-            # Closed-segment terminal errors: excluded from counting.
+        if tc_id in old_error_ids:
+            # Historical errors already reacted to by a previous tick: only
+            # the last contiguous error block is live. Excluded from counting.
             continue
         if tc_id and tool_effects.get(tc_id) is False:
             # Authoritative no-op: the orchestration's state diff recorded
@@ -901,11 +921,8 @@ def _check_stuck_loop(messages: list, tool_effects: dict | None = None) -> None:
                         {"name": tc["name"], "effect": "noop"},
                         sort_keys=True,
                     )
-                elif tc_id in trailing_error_ids:
-                    # Closed-segment terminal errors: the agent's request
-                    # belongs to a previous tick/run that already ended
-                    # (interrupt, crash, restart). Not evidence of a new
-                    # loop — skip entirely.
+                elif tc_id in old_error_ids:
+                    # Historical errors: skipped in both passes.
                     continue
                 elif tc_id in error_tool_call_ids:
                     # Error-level fingerprint: collapse all failing calls to
