@@ -184,17 +184,3 @@ Distribuito sotto **GNU General Public License v3.0 o successiva** — vedi [LIC
 
 Costruito con LangGraph, LangChain, Gradio, Siril, GraXpert, StarNet2, ASTAP, Astropy, Photutils, scikit-image, PyWavelets, Pydantic, Typer, SQLite.
 
-## Troubleshooting
-
-Problemi noti già risolti in questa versione:
-
-- **GraXpert denoising fallisce su PC senza GPU** (ONNX Runtime / DirectML, `0x80004005`): risolto — quando nessuna GPU compatibile è rilevata, il denoising viene eseguito forzatamente su CPU (`-gpu false`). Per forzare CPU in ogni caso: `MUPHIRD_FORCE_CPU=1` in `.env`.
-- **Finestra di ASTAP che si apriva all'avvio**: risolto — ASTAP non è più richiesto né eseguito all'avvio; è opzionale e viene invocato solo per il plate solving.
-- **Denoising NL-Bayes**: normalizzato al profilo standard.
-- **StuckLoopError al resume di una sessione**: risolto.
-
-Per qualsiasi altro problema sugli strumenti esterni, parti dal doctor:
-
-```bash
-uv run python -m muphrid.doctor
-```
