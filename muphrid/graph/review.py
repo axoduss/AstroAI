@@ -235,6 +235,65 @@ def proposal_entries_from_session(
     return proposal
 
 
+def ensure_proposal_covers_pool(
+    review_session: dict | None,
+    pool: list[Variant],
+) -> dict | None:
+    """
+    Rebuild the review_session proposal artifact from the variant pool when
+    the saved proposal has no usable candidates.
+
+    After a session resume the checkpoint may carry an open review_session
+    whose proposal was never persisted (or whose candidates reference
+    variants that are no longer in the pool). Without this fallback the UI
+    Proposal panel stays empty, the Approval controls stay disabled, and a
+    typed approval naming a pool variant is rejected by hitl_check — the
+    gate can never close and the pipeline appears stuck. Pool variants are
+    exactly what the user sees in the workbench at the gate, so they are
+    the approvable contract of last resort.
+
+    Deliberately conservative: recovery fires ONLY when the saved proposal
+    resolves to zero candidates against the pool. A gate with at least one
+    still-valid presented candidate keeps its curation contract untouched
+    (unpresented pool variants stay non-approvable there).
+
+    Returns an updated review_session (copy) or None when nothing changed.
+    """
+    if not review_is_open(review_session):
+        return None
+    pool_ids = {
+        str(v.get("id")) for v in pool or []
+        if isinstance(v, dict) and v.get("id")
+    }
+    if not pool_ids:
+        return None
+    artifact = (review_session or {}).get("proposal", {}) or {}
+    candidates = list(artifact.get("candidates", []) or [])
+    saved_ids = {
+        str(c.get("variant_id"))
+        for c in candidates
+        if isinstance(c, dict) and c.get("variant_id")
+    }
+    # Recover only when the saved proposal is empty or fully stale
+    # (no candidate still matches a pool variant).
+    if saved_ids and (saved_ids & pool_ids):
+        return None
+    now = utc_now()
+    merged = [
+        {
+            "variant_id": vid,
+            "rationale": "",
+            "presented_at": now,
+        }
+        for vid in sorted(pool_ids)
+    ]
+    updated_artifact = dict(artifact)
+    updated_artifact["candidates"] = merged
+    updated_artifact["recovered_from_pool"] = True
+    updated_artifact["updated_at"] = now
+    return update_review_session(review_session, proposal=updated_artifact)
+
+
 def proposal_candidate_ids(review_session: dict | None) -> set[str]:
     """Return approvable variant ids from review_session.proposal."""
     if not review_is_open(review_session):

@@ -1684,6 +1684,24 @@ async def resume_session(
         saved_proposal = _proposal_from_review_session(
             saved_values.get("review_session"), saved_pool
         )
+        # Resume recovery: if the checkpoint's saved proposal is empty but
+        # the pool has variants, surface the pool as approvable candidates
+        # so the Proposal panel populates and the Approval controls enable.
+        # Without this the gate renders with one variant in the workbench
+        # but nothing to approve, and approval of a pool variant would be
+        # rejected by hitl_check.
+        if not saved_proposal and saved_pool:
+            saved_proposal = [
+                {"variant": v, "rationale": "", "presented_at": "",
+                 "recommendation": None, "tradeoffs": [],
+                 "metric_highlights": {}, "proposal_rationale": ""}
+                for v in saved_pool
+                if isinstance(v, dict) and v.get("id")
+            ]
+            logger.info(
+                "resume_session: saved proposal empty — recovered "
+                "approvable candidates from the variant pool"
+            )
         proposal.clear()
         proposal.extend(saved_proposal)
         if saved_pool:

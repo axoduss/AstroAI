@@ -2128,6 +2128,25 @@ def hitl_check(state: AstroState) -> dict[str, Any]:
         state.get("review_session"), payload_pool
     )
 
+    # Resume recovery: when a checkpoint's saved proposal is missing or
+    # empty (never persisted, or candidates stale vs the pool), rebuild it
+    # from the pool so the gate is approvable. Without this the Proposal
+    # panel stays empty, Approval stays disabled, and a typed approval for
+    # a pool variant is rejected — the pipeline can never advance.
+    recovered_session = review_ctl.ensure_proposal_covers_pool(
+        state.get("review_session"), payload_pool
+    )
+    if recovered_session is not None:
+        logger.info(
+            "hitl_check: proposal missing/empty at open gate — recovered "
+            "candidates from the variant pool"
+        )
+        state = dict(state)
+        state["review_session"] = recovered_session
+        proposal = review_ctl.proposal_entries_from_session(
+            recovered_session, payload_pool
+        )
+
     needs_curation = review_ctl.review_readiness(payload_pool, proposal)[0]
 
     if review_ctl.should_route_for_curation(
