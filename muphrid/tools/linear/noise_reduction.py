@@ -37,7 +37,7 @@ from langchain_core.tools import tool
 from langchain_core.tools.base import InjectedToolCallId
 from langgraph.prebuilt import InjectedState
 from langgraph.types import Command
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 import numpy as np
 from astropy.io import fits as astropy_fits
@@ -64,7 +64,7 @@ class GraXpertDenoiseOptions(BaseModel):
         ),
     )
     ai_version: str = Field(
-        default="2.0.0",
+        default="",
         description=(
             "Denoise AI model version in n.n.n format (e.g. '2.0.0'). The "
             "version must exist in GraXpert's local cache or be downloadable "
@@ -152,6 +152,11 @@ class SirilDenoiseOptions(BaseModel):
             "denoise. When False, adds the -nocosmetic flag to skip it."
         ),
     )
+    
+    @field_validator("algorithm", mode="before")
+    @classmethod
+    def _normalize_algorithm(cls, v):
+        return _normalize_siril_algorithm(v if isinstance(v, str) else "")
 
 
 class BilateralDenoiseOptions(BaseModel):
