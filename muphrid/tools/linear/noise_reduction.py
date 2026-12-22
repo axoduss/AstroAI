@@ -47,6 +47,7 @@ from muphrid.hardware import graxpert_gpu_enabled
 from muphrid.config import load_settings
 from muphrid.graph.state import AstroState
 from muphrid.tools._siril import run_siril_script
+from muphrid.tools._siril import SirilError
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +99,10 @@ class SirilDenoiseOptions(BaseModel):
     algorithm: str = Field(
         default="standard",
         description=(
-            "Inner algorithm for Siril's `denoise` command:\n"
+            "Inner algorithm for Siril's `denoise` command. MUST be one of: "
+            "'standard', 'da3d', 'sos'. Do NOT use names from other tools "
+            "(e.g. 'nl-bayes' is not a valid value here — Siril's "
+            "'standard' mode already implements NL-Bayes internally):\n"
             " 'standard' — NL-Bayes (non-local means + Bayesian). Default. "
             "Optionally preceded by VST.\n"
             " 'da3d' — Data-adaptive Dual Domain Denoising. Faster than "
@@ -195,7 +199,9 @@ class NoiseReductionInput(BaseModel):
         description=(
             "Noise-reduction method:\n"
             " 'graxpert' — GraXpert AI denoiser (uses graxpert_options).\n"
-            " 'siril' — Siril native denoise: NL-Bayes / DA3D / SOS "
+            " 'siril' — Siril native denoise: valid algorithms are ONLY "
+            "'standard', 'da3d', 'sos' (in siril_options.algorithm — never "
+            "'nl-bayes' or other tool names). "
             "(uses siril_options).\n"
             " 'bilateral' — scikit-image bilateral filter "
             "(uses bilateral_options)."
@@ -388,6 +394,73 @@ def _run_graxpert_denoise(
     return output_path, zero_count
 
 
+# ── Siril algorithm normalization ───────────────────────────────────────────────────
+
+SIRIL_DENOISE_ALGORITHMS = ("standard", "da3d", "sos")
+
+# Aliases → closest valid Siril algorithm. The LLM sometimes proposes
+# algorithm names borrowed from other tools (GraXpert, ESD, generic
+# literature); map them to the closest valid Siril `denoise` algorithm
+# instead of letting the request fail inside Siril.
+_SIRIL_ALGO_ALIASES: dict = {
+    "standard": "standard",
+    "nl-bayes": "standard",
+    "nl_bayes": "standard",
+    "nlbayes": "standard",
+    "nl-means": "standard",
+    "nlmeans": "standard",
+    "non-local-means": "standard",
+    "non_local_means": "standard",
+    "nonlocalmeans": "standard",
+    "nlm": "standard",
+    "bayes": "standard",
+    "bayesian": "standard",
+    "vst": "standard",
+    "graxpert": "standard",
+    "ai": "standard",
+    "ai-denoise": "standard",
+    "auto": "standard",
+    "default": "standard",
+    "da3d": "da3d",
+    "da-3d": "da3d",
+    "dual-domain": "da3d",
+    "dual_domain": "da3d",
+    "dualdomain": "da3d",
+    "sos": "sos",
+    "strengthen-operate-subtract": "sos",
+}
+
+
+def _normalize_siril_algorithm(raw: str) -> str:
+    """
+    Normalize a requested Siril `denoise` algorithm name to one of the
+    algorithms Siril actually accepts (standard, da3d, sos).
+
+    Matching is case-insensitive with surrounding whitespace trimmed. Known
+    aliases (GraXpert / ESD / generic names) map to the closest valid
+    algorithm — e.g. 'nl-bayes' (what Siril's 'standard' mode implements
+    internally) maps to 'standard'. Unknown names fall back to 'standard'
+    with an explicit WARNING log: nothing is silent, the log records both
+    what was requested and what will be used.
+    """
+    algo = (raw or "").strip().lower()
+    if algo in SIRIL_DENOISE_ALGORITHMS:
+        return algo
+    if algo in _SIRIL_ALGO_ALIASES:
+        mapped = _SIRIL_ALGO_ALIASES[algo]
+        logger.info(
+            "siril denoise: algorithm '%s' is an alias, normalized to '%s'",
+            raw, mapped,
+        )
+        return mapped
+    logger.warning(
+        "siril denoise: algorithm '%s' not supported by Siril "
+        "(valid: standard, da3d, sos) — using 'standard' instead",
+        raw,
+    )
+    return "standard"
+
+
 # ── Siril denoise backend ─────────────────────────────────────────────────────
 
 def _run_siril_denoise(
@@ -407,17 +480,17 @@ def _run_siril_denoise(
     """
     output_stem = f"{image_path.stem}_siril_denoise"
 
+    # Normalize the requested algorithm BEFORE invoking Siril: the model may
+    # propose names Siril rejects (e.g. 'nl-bayes'). Unknown names fall back
+    # to 'standard' (logged); Siril errors for OTHER reasons still propagate
+    # untouched below.
+    algo = _normalize_siril_algorithm(options.algorithm)
+
     cmd = f"denoise -mod={options.modulation}"
-    algo = options.algorithm.lower()
     if algo == "da3d":
         cmd += " -da3d"
     elif algo == "sos":
         cmd += f" -sos={options.sos_iterations}"
-    elif algo != "standard":
-        raise ValueError(
-            f"siril denoise: unknown algorithm '{options.algorithm}'. "
-            f"Valid: standard, da3d, sos."
-        )
     if options.use_vst and algo == "standard":
         cmd += " -vst"
     if options.independent_channels:
@@ -550,8 +623,10 @@ def noise_reduction(
 
     method='graxpert' — GraXpert AI denoiser. Knobs in graxpert_options:
                          strength, ai_version, batch_size, gpu.
-    method='siril' — Siril `denoise` (NL-Bayes / DA3D / SOS). Knobs in
-                         siril_options: algorithm, modulation, sos_iterations,
+    method='siril' — Siril `denoise`. Valid siril_options.algorithm values
+                         are ONLY 'standard', 'da3d', 'sos' (never 'nl-bayes'
+                         or names from other tools). Knobs in siril_options:
+                         algorithm, modulation, sos_iterations,
                          use_vst, independent_channels, apply_cosmetic.
     method='bilateral' — scikit-image edge-preserving bilateral filter.
                          Knobs in bilateral_options: sigma_color,

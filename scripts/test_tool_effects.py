@@ -23,6 +23,16 @@ What this exercises:
      collapse no-op calls. This catches the "different argument each time, all
      no-ops" loop, and does so even when nothing in the message text says
      "noop" — proving the source of truth is state, not the transcript.
+
+  4. Segment scoping — errors and no-ops recorded BEFORE the last
+     HumanMessage (or the last successful advance_phase) are historical and
+     do NOT count. This is the resume fix: tool errors from a previous
+     session survive in the persisted state and must not trip
+     StuckLoopError right after resume.
+
+  5. Abort message detail — on the error path the StuckLoopError carries
+     the last in-segment tool error (command + truncated output) so the
+     GUI shows the real cause.
 """
 
 from __future__ import annotations
@@ -216,10 +226,96 @@ def test_stuck_loop_reads_state() -> None:
         check("identical-args effective repeats trip on args path", True)
 
 
+def test_segment_scoping() -> None:
+    print("\n[4] _check_stuck_loop is segment-scoped (resume fix)")
+    os.environ["MAX_CONSECUTIVE_SAME_TOOL"] = "3"
+    from muphrid.graph.nodes import StuckLoopError, _check_stuck_loop
+
+    def _err_tool(name, cid, content):
+        return ToolMessage(content=content, name=name, tool_call_id=cid, status="error")
+
+    # Historical session: 3 siril_stack errors, then the human resumes.
+    historical = [
+        HumanMessage(content="old session"),
+        _ai("siril_stack", {"a": 1}, "old1"),
+        _err_tool("siril_stack", "old1", "boom1"),
+        _ai("siril_stack", {"a": 2}, "old2"),
+        _err_tool("siril_stack", "old2", "boom2"),
+        _ai("siril_stack", {"a": 3}, "old3"),
+        _err_tool("siril_stack", "old3", "boom3"),
+        HumanMessage(content="resume, try again"),
+    ]
+    try:
+        _check_stuck_loop(list(historical), {})
+        check("3 historical errors before the last HumanMessage do NOT trip", True)
+    except StuckLoopError as e:
+        check("3 historical errors before the last HumanMessage do NOT trip", False, str(e)[:120])
+
+    # Resume: only 2 NEW errors after the last HumanMessage — count restarts.
+    resumed = list(historical) + [
+        _ai("siril_stack", {"b": 1}, "n1"),
+        _err_tool("siril_stack", "n1", "fail A"),
+        _ai("siril_stack", {"b": 2}, "n2"),
+        _err_tool("siril_stack", "n2", "fail B"),
+    ]
+    try:
+        _check_stuck_loop(resumed, {})
+        check("2 new errors after resume do NOT trip (count restarted)", True)
+    except StuckLoopError as e:
+        check("2 new errors after resume do NOT trip (count restarted)", False, str(e)[:120])
+
+    # A 3rd NEW error after the last HumanMessage trips, and the abort
+    # message carries the last real tool error for the GUI.
+    stuck = resumed + [
+        _ai("siril_stack", {"b": 3}, "n3"),
+        _err_tool("siril_stack", "n3", "siril-cli exited with code 1: cannot open sequence"),
+    ]
+    try:
+        _check_stuck_loop(stuck, {})
+        check("3 NEW errors after the last HumanMessage trip", False, "did not raise")
+    except StuckLoopError as e:
+        s = str(e)
+        check("3 NEW errors after the last HumanMessage trip", True)
+        check("abort includes the last tool error output", "siril-cli exited" in s, s[:160])
+
+    # A new HumanMessage mid-way resets the error count.
+    reset = stuck + [
+        HumanMessage(content="ok, new direction"),
+        _ai("siril_stack", {"c": 1}, "m1"),
+        _err_tool("siril_stack", "m1", "fail D"),
+        _ai("siril_stack", {"c": 2}, "m2"),
+        _err_tool("siril_stack", "m2", "fail E"),
+    ]
+    try:
+        _check_stuck_loop(reset, {})
+        check("new HumanMessage resets the error count", True)
+    except StuckLoopError as e:
+        check("new HumanMessage resets the error count", False, str(e)[:120])
+
+    # The advance_phase boundary scopes historical errors the same way.
+    phase_boundary = [
+        _ai("siril_stack", {"z": 1}, "p0"),
+        _err_tool("siril_stack", "p0", "old boom"),
+        _ai("siril_stack", {"z": 2}, "p1"),
+        _err_tool("siril_stack", "p1", "old boom"),
+        _ai("siril_stack", {"z": 3}, "p2"),
+        _err_tool("siril_stack", "p2", "old boom"),
+        _tool("advance_phase", "adv1", '{"advanced": true}'),
+        _ai("siril_stack", {"y": 1}, "p3"),
+        _err_tool("siril_stack", "p3", "new fail"),
+    ]
+    try:
+        _check_stuck_loop(phase_boundary, {})
+        check("advance_phase boundary scopes historical errors", True)
+    except StuckLoopError as e:
+        check("advance_phase boundary scopes historical errors", False, str(e)[:120])
+
+
 def main() -> int:
     test_writer_set()
     test_variant_snapshot_effect()
     test_stuck_loop_reads_state()
+    test_segment_scoping()
     print()
     if _failures:
         print(f"FAIL — {len(_failures)} check(s) failed:")

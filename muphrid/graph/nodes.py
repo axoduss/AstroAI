@@ -688,6 +688,20 @@ def _tool_message_is_error(msg, content: str) -> bool:
     return any(marker in content for marker in _TOOL_ERROR_MARKERS)
 
 
+def _summarize_tool_error(msg: ToolMessage, content: str, max_chars: int = 500) -> str:
+    """
+    Build a short, GUI-friendly summary of a failed tool call: tool name plus
+    the tail of its stdout/stderr content, truncated to ~max_chars. Used in
+    the StuckLoopError message so the abort shows the real cause instead of
+    a bare retry count.
+    """
+    name = getattr(msg, "name", None) or "unknown_tool"
+    text = " ".join(str(content).split())
+    if len(text) > max_chars:
+        text = "…" + text[-max_chars:]
+    return f"[{name}] {text}" if text else f"[{name}] (no output)"
+
+
 def _check_stuck_loop(messages: list, tool_effects: dict | None = None) -> None:
     """
     Detect repeated identical tool calls within the current segment.
@@ -757,42 +771,60 @@ def _check_stuck_loop(messages: list, tool_effects: dict | None = None) -> None:
     if limit <= 0:
         return
 
-    # First pass: collect tool_call_ids whose result was a no-op or an error.
-    # We key by id so the AIMessage pass can recognize them without walking
-    # messages twice in lockstep. The reverse walk still stops at
-    # advance_phase / HumanMessage boundaries — events outside the current
-    # segment must not leak in.
+    # First pass: locate the start of the current segment. A "segment" is the
+    # run of activity AFTER the most recent reset point: either the last
+    # HumanMessage (human gave new direction = clean slate) or the last
+    # successful advance_phase (new phase = clean slate), whichever comes
+    # later in the transcript. Errors and no-ops recorded BEFORE this
+    # boundary belong to a previous session/segment and must NOT count —
+    # this is what fixes the resume bug where 3 tool errors from an earlier
+    # run survived in the persisted state and tripped StuckLoopError
+    # immediately after resume, before the agent had done anything wrong.
+    segment_start = 0  # index one past the boundary message
+    for idx in range(len(messages) - 1, -1, -1):
+        msg = messages[idx]
+        if isinstance(msg, HumanMessage):
+            segment_start = idx + 1
+            break
+        if (
+            isinstance(msg, ToolMessage)
+            and getattr(msg, "name", None) == "advance_phase"
+            and "Cannot advance" not in str(
+                msg.content if isinstance(msg.content, str) else ""
+            )
+        ):
+            segment_start = idx + 1
+            break
+
+    # Second pass: collect tool_call_ids whose result was a no-op or an
+    # error, ONLY within the current segment. We key by id so the AIMessage
+    # pass can recognize them without walking messages twice in lockstep.
     tool_effects = tool_effects or {}
     noop_tool_call_ids: set[str] = set()
     error_tool_call_ids: set[str] = set()
-    for msg in reversed(messages):
-        if isinstance(msg, ToolMessage):
-            if getattr(msg, "name", None) == "advance_phase":
-                break
-            tc_id = getattr(msg, "tool_call_id", None)
-            content = msg.content if isinstance(msg.content, str) else ""
-            if tc_id and tool_effects.get(tc_id) is False:
-                # Authoritative no-op: the orchestration's state diff recorded
-                # that this image-advancing call did not change
-                # paths.current_image. Source of truth is state.tool_effects
-                # (see variant_snapshot), not a substring in the message.
-                noop_tool_call_ids.add(tc_id)
-            elif tc_id and _tool_message_is_error(msg, content):
-                error_tool_call_ids.add(tc_id)
+    last_error_detail: str = ""  # most recent in-segment tool error, for the abort message
+    for msg in messages[segment_start:]:
+        if not isinstance(msg, ToolMessage):
             continue
-        if isinstance(msg, HumanMessage):
-            break
+        if getattr(msg, "name", None) == "advance_phase":
+            continue
+        tc_id = getattr(msg, "tool_call_id", None)
+        content = msg.content if isinstance(msg.content, str) else ""
+        if tc_id and tool_effects.get(tc_id) is False:
+            # Authoritative no-op: the orchestration's state diff recorded
+            # that this image-advancing call did not change
+            # paths.current_image. Source of truth is state.tool_effects
+            # (see variant_snapshot), not a substring in the message.
+            noop_tool_call_ids.add(tc_id)
+        elif tc_id and _tool_message_is_error(msg, content):
+            error_tool_call_ids.add(tc_id)
+            last_error_detail = _summarize_tool_error(msg, content)
 
+    # Third pass: count fingerprints within the current segment only.
     counts: Counter[str] = Counter()
-    for msg in reversed(messages):
+    for msg in messages[segment_start:]:
         if isinstance(msg, ToolMessage):
-            # advance_phase marks the start of a new phase = clean slate
-            if getattr(msg, "name", None) == "advance_phase":
-                break
-            continue # other tool results don't affect the count
-        if isinstance(msg, HumanMessage):
-            # Human intervention resets — re-application after feedback is OK
-            break
+            continue # tool results don't affect the count
         if isinstance(msg, AIMessage) and msg.tool_calls:
             for tc in msg.tool_calls:
                 tc_id = tc.get("id")
@@ -856,7 +888,9 @@ def _check_stuck_loop(messages: list, tool_effects: dict | None = None) -> None:
                 f"problem is upstream of this tool's inputs (e.g. the "
                 f"sequence on disk is malformed, a prior step produced "
                 f"inconsistent state, or an environmental precondition is "
-                f"missing). Do not retry '{info['name']}' again with yet "
+                f"missing)."
+                + (f" Last tool output: {last_error_detail}" if last_error_detail else "")
+                + " Do not retry '" + info["name"] + "' again with yet "
                 f"another parameter set — inspect the last tool output for "
                 f"the actual error, fix the precondition with a different "
                 f"tool, or send a feedback message to reset the segment. "
