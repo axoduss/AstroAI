@@ -607,6 +607,10 @@ def check_dependencies(settings: Settings | None = None) -> None:
     # at call time by noise_reduction (GraXpert -gpu), gradient (BGE) and
     # star_removal (StarNet2) — never configured statically.
     hw = get_hardware_info()
+    from muphrid.hardware import hardware_summary
+    gpu_line, exec_line = hardware_summary()
+    print(f"[Muphrid] Hardware: {gpu_line}")
+    print(f"[Muphrid] Hardware: {exec_line}")
     if hw.gpu_available:
         print(f"[Muphrid] Hardware: GPU compatible detected ({hw.gpu_kind}) — "
               "AI tools will use GPU acceleration where supported.")

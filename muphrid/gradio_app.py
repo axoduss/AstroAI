@@ -153,11 +153,21 @@ def _hardware_lines() -> list[str]:
 
         # GPU / accelerators
         lines.append(f"- **Sistema operativo:** {info.os_name}")
-        if info.gpu_available:
-            lines.append(f"- **GPU (acceleratore):** {info.gpu_kind} ✓")
-        else:
-            lines.append("- **GPU (acceleratore):** nessuna compatibile rilevata — "
-                         "tutti gli strumenti AI girano su CPU")
+        try:
+            from muphrid.hardware import hardware_summary
+            gpu_line, exec_line = hardware_summary()
+            lines.append(f"- **{gpu_line}**")
+            if info.gpu_available:
+                lines.append(f"- **{exec_line}** ✓")
+            else:
+                lines.append(f"- **{exec_line}** — tutti gli strumenti AI girano su CPU")
+        except Exception:
+            # Fallback: never let the informative line break the panel.
+            if info.gpu_available:
+                lines.append(f"- **GPU (acceleratore):** {info.gpu_kind} ✓")
+            else:
+                lines.append("- **GPU (acceleratore):** nessuna compatibile rilevata — "
+                             "tutti gli strumenti AI girano su CPU")
         for note in info.notes:
             lines.append(f"- *Nota hardware: {note}*")
         if os.environ.get("MUPHIRD_FORCE_CPU"):

@@ -115,9 +115,11 @@ def reset_cache() -> None:
 
     Used by the doctor's re-check and by the test suite; harmless in
     production because detection is cheap and deterministic per process.
+    Also clears the informational GPU inventory cache.
     """
-    global _cache
+    global _cache, _inventory_cache
     _cache = None
+    _inventory_cache = None
 
 
 # ── Detection ──────────────────────────────────────────────────────────────────
@@ -200,6 +202,198 @@ def get_hardware_info() -> HardwareInfo:
     return _cache
 
 
+# ── Informative GPU inventory (independent of the executor decision) ──────────
+#
+# The executor decision (above) only says which runtime the AI tools can USE.
+# This section answers a different question: WHAT GPU is physically present,
+# even when no CUDA/DirectML runtime is usable. It is purely informational —
+# it never changes the executor verdict — and uses only built-in OS facilities,
+# in this order:
+#   1. ctypes → nvccl.dll / libnvidia-ml (NVIDIA NVML): name, VRAM, driver,
+#      CUDA version. No Python dependency at all.
+#   2. nvidia-smi via subprocess (present on every NVIDIA driver install).
+#   3. Windows WMI via a PowerShell one-liner (Win32_VideoController):
+#      covers AMD, Intel and generic adapters. No Python dependency.
+# No psutil / no third-party GPU library is used.
+
+def _nvml_inventory() -> list[str]:
+    """Try NVIDIA NVML through ctypes; returns [] when unavailable."""
+    import ctypes
+
+    lib = None
+    try:
+        if sys.platform.startswith("win"):
+            lib = ctypes.WinDLL("nvccl.dll")
+        else:
+            lib = ctypes.CDLL("libnvidia-ml.so.1")
+    except OSError:
+        # Also try the canonical Windows name in case nvccl is absent.
+        try:
+            if sys.platform.startswith("win"):
+                lib = ctypes.WinDLL("nvml.dll")
+        except OSError:
+            return []
+
+    lines: list[str] = []
+    try:
+        if lib.nvmlInit_v2() != 0 and lib.nvmlInit() != 0:
+            return []
+        count = ctypes.c_uint(0)
+        if lib.nvmlDeviceGetCount_v2(ctypes.byref(count)) != 0:
+            lib.nvmlShutdown()
+            return []
+        for i in range(count.value):
+            handle = ctypes.c_void_p()
+            if lib.nvmlDeviceGetHandleByIndex_v2(
+                    ctypes.c_uint(i), ctypes.byref(handle)) != 0:
+                continue
+            name = ctypes.create_string_buffer(96)
+            lib.nvmlDeviceGetName(handle, name, ctypes.sizeof(name))
+            mem = ctypes.c_ulonglong(0)
+            lib.nvmlDeviceGetMemoryInfo(handle, ctypes.byref(mem))
+            ver = ctypes.create_string_buffer(96)
+            lib.nvmlSystemGetDriverVersion(ver, ctypes.sizeof(ver))
+            cuda_ver = ctypes.create_string_buffer(96)
+            if lib.nvmlSystemGetCudaDriverVersion_v2(
+                    ctypes.byref(cuda_ver)) == 0:
+                raw = cuda_ver.value >> 0
+                cuda_txt = (f"{raw // 1000}.{(raw % 1000) // 10}")
+            else:
+                cuda_txt = "?"
+            vram_mib = mem.value // (1024 * 1024)
+            lines.append(
+                f"{name.value.decode(errors='replace')} — "
+                f"VRAM {vram_mib} MiB — driver {ver.value.decode(errors='replace')} "
+                f"— CUDA runtime {cuda_txt}"
+            )
+        lib.nvmlShutdown()
+    except Exception:
+        return []
+    return lines
+
+
+def _nvidia_smi_inventory() -> list[str]:
+    """Try nvidia-smi via subprocess; returns [] when unavailable."""
+    import subprocess
+
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name,memory.total,driver_version",
+             "--format=csv,noheader"],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if out.returncode != 0:
+        return []
+    lines = []
+    for row in out.stdout.strip().splitlines():
+        row = row.strip()
+        if not row:
+            continue
+        lines.append(row.replace(", ", " — "))
+    return lines
+
+
+def _wmi_inventory() -> list[str]:
+    """Windows WMI via PowerShell: covers AMD/Intel/generic adapters."""
+    import subprocess
+
+    if not sys.platform.startswith("win"):
+        return []
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             "Get-CimInstance Win32_VideoController | ForEach-Object { "
+             "$ram = $_.AdapterRAM; "
+             "$vram = if ($ram -and $ram -gt 0) { [string][math]::Round($ram / 1MB) + ' MiB' } else { 'n.d.' }; "
+             "$drv = if ($_.DriverVersion) { $_.DriverVersion } else { 'n.d.' }; "
+             "$_.Name + ' | ' + $vram + ' | driver ' + $drv }"],
+            capture_output=True, text=True, timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if out.returncode != 0:
+        return []
+    lines = []
+    for row in out.stdout.strip().splitlines():
+        row = row.strip()
+        if row:
+            lines.append(row.replace(" | ", " — "))
+    return lines
+
+
+_inventory_cache: list[str] | None = None
+
+
+def gpu_inventory() -> list[str]:
+    """List every GPU physically present, with model/VRAM/driver details.
+
+    INFORMATIVE ONLY: it does not participate in the executor decision.
+    Returns one human-readable string per GPU; empty list when nothing was
+    detected through the built-in OS facilities. Cached per process
+    (reset via reset_cache()).
+    """
+    global _inventory_cache
+    if _inventory_cache is not None:
+        return list(_inventory_cache)
+
+    detected: list[str] = []
+    seen: set[str] = set()
+
+    nvidia = _nvml_inventory() or _nvidia_smi_inventory()
+    for entry in nvidia:
+        key = entry.lower().split("—")[0].strip()
+        if key not in seen:
+            seen.add(key)
+            detected.append(entry)
+
+    if not detected or sys.platform.startswith("win"):
+        # WMI also lists the NVIDIA card; dedupe against what we already have.
+        for entry in _wmi_inventory():
+            key = entry.lower().split("—")[0].strip()
+            if key not in seen:
+                seen.add(key)
+                detected.append(entry)
+
+    _inventory_cache = detected
+    return list(detected)
+
+
+def hardware_summary() -> tuple[str, str]:
+    """Two-line summary: (GPU detected line, executor line).
+
+    Line 1 shows every GPU physically present with its details, ALWAYS —
+    even when no runtime can use it. Line 2 states the AI executor and
+    WHY, so a card without a usable runtime is explained, not hidden.
+    """
+    info = get_hardware_info()
+    inv = gpu_inventory()
+    if inv:
+        gpu_line = "GPU rilevate: " + "; ".join(inv)
+    else:
+        gpu_line = "GPU rilevate: nessuna GPU rilevata tramite i mezzi del sistema"
+
+    if info.forced_cpu:
+        exec_line = (
+            "Executor AI: CPU — MUPHIRD_FORCE_CPU=1 attivo, GPU non usata "
+            "anche se rilevata"
+        )
+    elif info.gpu_available:
+        exec_line = f"Executor AI: GPU ({info.gpu_kind}) — accelerazione attiva"
+    elif inv:
+        exec_line = (
+            "Executor AI: CPU — scheda rilevata ma nessun runtime "
+            "CUDA/DirectML usabile per l'inferenza"
+        )
+    else:
+        exec_line = (
+            "Executor AI: CPU — nessuna GPU compatibile per l'inferenza "
+            "(nessun runtime CUDA/DirectML disponibile)"
+        )
+    return gpu_line, exec_line
+
+
 # ── Per-tool decisions ─────────────────────────────────────────────────────────
 
 def graxpert_gpu_enabled() -> bool:
@@ -248,6 +442,12 @@ def doctor_hardware_lines() -> list[str]:
             "  No CUDA or DirectML device usable — ONNX/DirectML-based "
             "inference would fail; AI tools are configured for CPU."
         )
+    try:
+        gpu_line, exec_line = hardware_summary()
+        lines.append(f"  {gpu_line}")
+        lines.append(f"  {exec_line}")
+    except Exception:
+        pass
     for note in info.notes:
         lines.append(f"  Note: {note}")
 
