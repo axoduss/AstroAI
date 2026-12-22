@@ -103,7 +103,8 @@ def _hardware_lines() -> list[str]:
             pass
         lines.append(f"- **CPU:** {cpu_name}")
 
-        # RAM (via psutil when available, /proc/meminfo on Linux as fallback)
+        # RAM (psutil se presente → ctypes/GlobalMemoryStatusEx su Windows →
+        # /proc/meminfo su Linux → "non rilevabile", mai crash)
         try:
             import psutil
             mem = psutil.virtual_memory()
@@ -111,7 +112,34 @@ def _hardware_lines() -> list[str]:
                          f"(in uso: {_format_bytes(mem.used)})")
         except Exception:
             try:
-                if sys.platform.startswith("linux") and os.path.exists("/proc/meminfo"):
+                if sys.platform.startswith("win"):
+                    import ctypes
+                    from ctypes import wintypes
+
+                    class _MEMORYSTATUSEX(ctypes.Structure):
+                        _fields_ = [
+                            ("dwLength", wintypes.DWORD),
+                            ("dwMemoryLoad", wintypes.DWORD),
+                            ("ullTotalPhys", ctypes.c_ulonglong),
+                            ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong),
+                            ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong),
+                            ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                        ]
+
+                    statex = _MEMORYSTATUSEX()
+                    statex.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+                    if ctypes.windll.kernel32.GlobalMemoryStatusEx(
+                            ctypes.byref(statex)):
+                        lines.append(
+                            f"- **RAM:** {_format_bytes(statex.ullTotalPhys)} "
+                            f"(in uso: {_format_bytes(statex.ullTotalPhys - statex.ullAvailPhys)})")
+                    else:
+                        lines.append("- **RAM:** non rilevabile su questo sistema "
+                                     "(GlobalMemoryStatusEx non disponibile)")
+                elif sys.platform.startswith("linux") and os.path.exists("/proc/meminfo"):
                     with open("/proc/meminfo", "r") as f:
                         for row in f:
                             if row.startswith("MemTotal:"):
