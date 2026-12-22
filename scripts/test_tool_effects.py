@@ -265,8 +265,11 @@ def test_segment_scoping() -> None:
         check("2 new errors after resume do NOT trip (count restarted)", False, str(e)[:120])
 
     # A 3rd NEW error after the last HumanMessage trips, and the abort
-    # message carries the last real tool error for the GUI.
-    stuck = resumed + [
+    # message carries the last real tool error for the GUI. At check time
+    # (start of the next agent tick) the transcript ends on the failing
+    # ToolMessage — the turn has NOT concluded — so the closed-segment
+    # exemption does not apply.
+    stuck = list(resumed) + [
         _ai("siril_stack", {"b": 3}, "n3"),
         _err_tool("siril_stack", "n3", "siril-cli exited with code 1: cannot open sequence"),
     ]

@@ -799,10 +799,71 @@ def _check_stuck_loop(messages: list, tool_effects: dict | None = None) -> None:
     # Second pass: collect tool_call_ids whose result was a no-op or an
     # error, ONLY within the current segment. We key by id so the AIMessage
     # pass can recognize them without walking messages twice in lockstep.
+    #
+    # Resume scoping: when the graph resumes from a checkpoint (HITL gate,
+    # restart), the persisted transcript can end with historical tool errors
+    # and NO new boundary after them — the gate is a review pause, not a
+    # phase advance, so there is no advance_phase and no fresh HumanMessage
+    # between the old errors and the resume tick. Scanning backwards would
+    # then extend the "current" segment all the way down into the history
+    # and count errors the agent made in a PREVIOUS tick/run, aborting the
+    # resume before the agent has called anything. Fix: only errors whose
+    # tool_call_id appears in the messages AFTER the segment boundary count
+    # AND, when the transcript's last event is a historical tool error pair
+    # (AIMessage tool_calls + failing ToolMessage) with no boundary after
+    # it, the errors belong to a CLOSED segment — treat the whole transcript
+    # as history by requiring at least one message after the last error
+    # ToolMessage for its count to register. Concretely: an error
+    # ToolMessage whose AIMessage request precedes it and which is followed
+    # by NOTHING new is a terminal, already-reported failure of the previous
+    # run; a NEW tick always appends something (the agent's response or the
+    # next tool result) before agent_node re-runs detection.
     tool_effects = tool_effects or {}
     noop_tool_call_ids: set[str] = set()
     error_tool_call_ids: set[str] = set()
     last_error_detail: str = ""  # most recent in-segment tool error, for the abort message
+    # Index of the last failing ToolMessage in the transcript (before any
+    # segment trimming) — used to detect the closed-segment case below.
+    last_error_idx = -1
+    for idx, msg in enumerate(messages):
+        if (
+            isinstance(msg, ToolMessage)
+            and getattr(msg, "name", None) != "advance_phase"
+            and _tool_message_is_error(
+                msg, msg.content if isinstance(msg.content, str) else ""
+            )
+        ):
+            last_error_idx = idx
+    # A trailing error block followed by the agent's concluding text
+    # (text-only AIMessage(s), no tool calls) belongs to a CLOSED segment:
+    # the previous run already reacted to those failures, reported them to
+    # the human (e.g. presented variants for review) and ended its turn
+    # (HITL gate, restart). The resumed tick starts fresh — those errors are
+    # history, not evidence of a new loop. Contrast with the live case the
+    # counter must still catch: when the agent is genuinely stuck, the
+    # transcript ends on the failing ToolMessage itself — no concluding text
+    # has been produced yet, so the errors count.
+    trailing_error_ids: set[str] = set()
+    if last_error_idx >= 0 and last_error_idx >= segment_start:
+        concluded = False
+        for msg in messages[last_error_idx + 1:]:
+            if isinstance(msg, AIMessage) and not msg.tool_calls:
+                if text_content(msg.content).strip():
+                    concluded = True
+                    break
+            elif isinstance(msg, (HumanMessage, ToolMessage)):
+                # Activity (a new direction, a further tool result) after the
+                # last failure: the failures are followed by more work, so
+                # they are not a concluded turn either way — leave the
+                # decision to the segment boundary and the count below.
+                break
+        if concluded:
+            for msg in messages[last_error_idx:]:
+                if isinstance(msg, ToolMessage):
+                    tc_id = getattr(msg, "tool_call_id", None)
+                    if tc_id:
+                        trailing_error_ids.add(tc_id)
+
     for msg in messages[segment_start:]:
         if not isinstance(msg, ToolMessage):
             continue
@@ -810,6 +871,9 @@ def _check_stuck_loop(messages: list, tool_effects: dict | None = None) -> None:
             continue
         tc_id = getattr(msg, "tool_call_id", None)
         content = msg.content if isinstance(msg.content, str) else ""
+        if tc_id in trailing_error_ids:
+            # Closed-segment terminal errors: excluded from counting.
+            continue
         if tc_id and tool_effects.get(tc_id) is False:
             # Authoritative no-op: the orchestration's state diff recorded
             # that this image-advancing call did not change
@@ -837,15 +901,20 @@ def _check_stuck_loop(messages: list, tool_effects: dict | None = None) -> None:
                         {"name": tc["name"], "effect": "noop"},
                         sort_keys=True,
                     )
+                elif tc_id in trailing_error_ids:
+                    # Closed-segment terminal errors: the agent's request
+                    # belongs to a previous tick/run that already ended
+                    # (interrupt, crash, restart). Not evidence of a new
+                    # loop — skip entirely.
+                    continue
                 elif tc_id in error_tool_call_ids:
                     # Error-level fingerprint: collapse all failing calls to
                     # the same tool into one counter. Catches oscillation like
-                    # select_frames(a) → siril_stack(x, fails) → select_frames(b)
-                    # → siril_stack(y, fails) where args vary on each retry but
-                    # the tool keeps failing. The noop counter protects against
-                    # silent no-op loops; this protects against noisy failure
-                    # loops. Pairs naturally with the existing args-based path
-                    # for successful calls.
+                    # select_frames(a) → siril_stack(x, fails) →
+                    # select_frames(b) → siril_stack(y, fails) where args vary
+                    # on each retry but the tool keeps failing. Pairs
+                    # naturally with the args-based path for successful
+                    # calls.
                     fingerprint = json.dumps(
                         {"name": tc["name"], "effect": "error"},
                         sort_keys=True,
