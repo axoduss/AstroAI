@@ -27,6 +27,7 @@ The agent picks when to call this tool; the tool itself is order-agnostic.
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
 from pathlib import Path
 from typing import Annotated
@@ -47,6 +48,8 @@ from muphrid.config import load_settings
 from muphrid.graph.state import AstroState
 from muphrid.tools._siril import run_siril_script
 
+logger = logging.getLogger(__name__)
+
 
 # ── Pydantic input schema ──────────────────────────────────────────────────────
 
@@ -62,9 +65,10 @@ class GraXpertDenoiseOptions(BaseModel):
     ai_version: str = Field(
         default="2.0.0",
         description=(
-            "Denoise AI model version in n.n.n format. GraXpert will use a "
-            "locally cached model or download from remote if needed. Empty "
-            "string lets GraXpert pick its bundled default."
+            "Denoise AI model version in n.n.n format (e.g. '2.0.0'). The "
+            "version must exist in GraXpert's local cache or be downloadable "
+            "— otherwise GraXpert exits with an argparse error. Leave empty "
+            "to let GraXpert pick its own latest available version."
         ),
     )
     batch_size: int = Field(
@@ -299,12 +303,21 @@ def _run_graxpert_denoise(
     working_output = image_path.parent / f"{graxpert_input.stem}_denoise.fits"
     working_stem = str(working_output.with_suffix(""))
 
+    # ai_version: only pass the flag when the agent actually chose a version.
+    # GraXpert 3.0.2 validates -ai_version against locally cached AND remote
+    # (S3) model lists at argparse time; passing a version that is neither
+    # cached nor reachable makes GraXpert exit(2) with an argparse usage
+    # error BEFORE any denoising attempt. Omitting the flag lets GraXpert
+    # resolve its own default (latest available).
     cmd = [
         settings.graxpert_bin,
         "-cli",
         "-cmd", "denoising",
         "-output", working_stem,
-        "-ai_version", options.ai_version,
+    ]
+    if options.ai_version:
+        cmd += ["-ai_version", options.ai_version]
+    cmd += [
         "-strength", str(options.strength),
         "-batch_size", str(options.batch_size),
         # Hardware-driven, never static: without a compatible GPU the flag
@@ -313,21 +326,60 @@ def _run_graxpert_denoise(
         "-gpu", "true" if (options.gpu and graxpert_gpu_enabled()) else "false",
         str(graxpert_input),
     ]
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    logger.info("GraXpert denoising command: %s", " ".join(cmd))
+
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    except subprocess.TimeoutExpired as e:
+        # Keep whatever output the process produced before the timeout so
+        # the log shows WHERE it hung (model download, inference, ...).
+        partial = ""
+        if e.stdout:
+            partial += e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else str(e.stdout)
+        if e.stderr:
+            partial += ("\n" if partial else "") + (e.stderr.decode(errors="replace") if isinstance(e.stderr, bytes) else str(e.stderr))
+        partial = partial.strip()
+        logger.error("GraXpert denoising timed out after 600s. Output so far:\n%s", partial or "(no output)")
+        graxpert_input.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"GraXpert denoising timed out after 600s. Output before timeout:\n"
+            f"{partial or '(no output captured)'}"
+        ) from e
 
     # Clean up working copy regardless of outcome
     graxpert_input.unlink(missing_ok=True)
 
     combined = (result.stderr + result.stdout).strip()
 
+    # ALWAYS log the real outcome — before this fix, a failing GraXpert run
+    # left nothing in the app log except the loop-protection error, hiding
+    # the actual cause (argparse usage errors, ONNX/DirectML crashes, model
+    # download failures...).
     if result.returncode != 0:
+        logger.error(
+            "GraXpert denoising failed (exit %s).\nCommand: %s\nOutput:\n%s",
+            result.returncode, " ".join(cmd), combined or "(no output)",
+        )
         raise RuntimeError(
-            f"GraXpert denoising failed (exit {result.returncode}):\n{combined}"
+            f"GraXpert denoising failed (exit {result.returncode}).\n"
+            f"Command: {' '.join(cmd)}\n"
+            f"GraXpert output:\n{combined or '(no output captured)'}"
         )
 
+    logger.info(
+        "GraXpert denoising finished (exit 0). Output:\n%s",
+        combined[-2000:] or "(no output)",
+    )
+
     if not working_output.exists():
+        logger.error(
+            "GraXpert reported success (exit 0) but produced no output at %s.\nOutput:\n%s",
+            working_output, combined or "(no output)",
+        )
         raise FileNotFoundError(
-            f"GraXpert did not produce expected output: {working_output}\n{combined}"
+            f"GraXpert reported success but did not produce the expected "
+            f"output file: {working_output}\n"
+            f"GraXpert output:\n{combined or '(no output captured)'}"
         )
 
     # Move to the expected output path (named after original stem, not working copy)
