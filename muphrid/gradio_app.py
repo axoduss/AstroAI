@@ -2129,6 +2129,22 @@ def _browse_dataset_folder(current: str = ""):
     return gr.update(value=chosen), f"✅ Cartella selezionata: {chosen}"
 
 
+def _update_fits_equipment_md(dataset_path) -> str:
+    """
+    Descriptive FITS-equipment panel updater. Reads the first FITS file under
+    the chosen dataset with astropy and returns the formatted summary.
+    Any error is logged; the panel shows 'dati non disponibili' — never raises,
+    so a bad path cannot break the UI.
+    """
+    try:
+        from muphrid.fits_equipment import extract_fits_equipment, format_equipment_md
+        info = extract_fits_equipment(_first(dataset_path))
+        return format_equipment_md(info)
+    except Exception as e:
+        logger.error("FITS equipment panel update failed: %s", e)
+        return "**Attrezzatura rilevata (header FITS)**\n\n*dati non disponibili*"
+
+
 def _save_settings_snapshot(working_dir: str):
     """Write current settings to settings.json in the run directory."""
     snapshot = _build_settings_snapshot()
@@ -2313,6 +2329,16 @@ def build_app() -> gr.Blocks:
                         with gr.Accordion("🔧 Attrezzatura (override metadati)", open=False):
                             gr.Markdown(
                                 "*Lascia vuoto per rilevare automaticamente da FITS/EXIF.*"
+                            )
+                            # Descrittivo di sola lettura: parametri letti dagli
+                            # header FITS del dataset scelto (compila al cambio
+                            # della cartella, stesso evento che aggiorna path e
+                            # target). Solo informativo — gli override manuali
+                            # qui sotto vincono comunque a ingest time.
+                            equipment_md = gr.Markdown(
+                                "**Attrezzatura rilevata (header FITS)**\n\n"
+                                "*scegli un dataset...*",
+                                label="Attrezzatura rilevata",
                             )
                             pixel_size = gr.Number(
                                 label="Pixel size (µm)",
@@ -2777,6 +2803,17 @@ def build_app() -> gr.Blocks:
             fn=_browse_dataset_folder,
             inputs=[dataset_path],
             outputs=[dataset_path, browse_status],
+        )
+
+        # 🔧 Attrezzatura: descriptive FITS-header readout. Dedicated
+        # .change() listener on the SAME dataset_path component — it does NOT
+        # touch the browse handler above (separate event, no chain modified),
+        # so folder pick and manual typing both refresh the readout. _first()
+        # normalizes Gradio 6 list-wrapped payloads, as done for the target.
+        dataset_path.change(
+            fn=_update_fits_equipment_md,
+            inputs=[dataset_path],
+            outputs=[equipment_md],
         )
 
         # Settings applied reactively via .change() — immediate effect.
