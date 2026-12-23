@@ -68,6 +68,13 @@ from muphrid.graph.state import (
 )
 from muphrid.tools.preprocess.ingest import ingest_dataset
 
+from muphrid.catalog import (
+    TARGET_CATALOG,
+    POPULAR_TARGETS,
+    coords_preview,
+    suggest_target_from_dataset,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -2129,6 +2136,55 @@ def _browse_dataset_folder(current: str = ""):
     return gr.update(value=chosen), f"✅ Cartella selezionata"
 
 
+def _target_choices() -> list[tuple[str, str]]:
+    """Popolari prima, poi il resto. Etichetta con alias, valore = designazione."""
+    ordered = list(POPULAR_TARGETS) + [n for n in TARGET_CATALOG if n not in POPULAR_TARGETS]
+    out: list[tuple[str, str]] = []
+    for name in ordered:
+        aliases = TARGET_CATALOG[name].get("aliases", [])
+        label = f"{name} — {', '.join(aliases)}" if aliases else name
+        out.append((label, name))
+    return out
+
+
+def _target_coords_md(target) -> str:
+    """Riga RA/Dec sotto il campo Target; vuota se il nome non è in catalogo."""
+    try:
+        line = coords_preview(_first(target))
+        return f"*{line}*" if line else ""
+    except Exception:
+        return ""
+
+
+def _prefill_target_from_dataset(dataset_path, current_target, last_auto):
+    """
+    Precompila il Target dagli header FITS del dataset.
+    - Una scelta manuale non viene mai sovrascritta.
+    - Se il dataset non dà match (target fuori catalogo, RAW, nessun FITS),
+      il campo resta vuoto; un'eventuale proposta del dataset precedente
+      viene rimossa per non lasciare un target sbagliato.
+    """
+    current = _first(current_target).strip()
+    last_auto = _first(last_auto).strip()
+
+    # Valore inserito dall'utente: non lo tocco
+    if current and current != last_auto:
+        return gr.update(), _target_coords_md(current), last_auto
+
+    path = _first(dataset_path).strip()
+    guess = None
+    if path:
+        try:
+            guess = suggest_target_from_dataset(path)
+        except Exception as e:
+            logger.warning(f"Target auto-suggest failed: {e}")
+
+    if guess:
+        return gr.update(value=guess), _target_coords_md(guess), guess
+    return gr.update(value=None), "", ""
+
+
+
 def _update_fits_equipment_md(dataset_path) -> str:
     """
     Descriptive FITS-equipment panel updater. Reads the first FITS file under
@@ -2344,9 +2400,15 @@ def build_app() -> gr.Blocks:
                                         elem_classes=["mu-browse-btn"],
                                     )
                                 browse_status = gr.Markdown("", elem_classes=["mu-browse-status"])
-                            target_name = gr.Textbox(
+                            target_name = gr.Dropdown(
                                 label="Target (es. M42, NGC 7000)",
+                                choices=_target_choices(),
+                                value=None,
+                                allow_custom_value=True,   # nomi fuori catalogo accettati e risolti online come prima
+                                filterable=True,
                             )
+                            target_coords = gr.Markdown("")
+                            target_autofill_state = gr.State("")
                             with gr.Row():
                                 bortle_input = gr.Number(
                                     label="Bortle (1-9)",
@@ -2848,6 +2910,17 @@ def build_app() -> gr.Blocks:
 
         # ── Event wiring ─────────────────────────────────────────────
 
+        # Parametri comuni per la proposta automatica del Target
+        # (usati sia dopo 📂 sia per il percorso digitato a mano).
+        _prefill_target_kwargs = dict(
+            fn=_prefill_target_from_dataset,
+            inputs=[dataset_path, target_name, target_autofill_state],
+            outputs=[target_name, target_coords, target_autofill_state],
+        )
+        
+        
+        
+        
         # 📂 Sfoglia: native folder picker → dataset_path + visible status.
         # The handler returns (gr.update for the textbox, status markdown);
         # on any failure the error is logged AND shown in browse_status.
@@ -2855,7 +2928,7 @@ def build_app() -> gr.Blocks:
             fn=_browse_dataset_folder,
             inputs=[dataset_path],
             outputs=[dataset_path, browse_status],
-        )
+        ).then(**_prefill_target_kwargs)
 
         # 🔧 Attrezzatura: descriptive FITS-header readout. Dedicated
         # .change() listener on the SAME dataset_path component — it does NOT
@@ -2866,6 +2939,18 @@ def build_app() -> gr.Blocks:
             fn=_update_fits_equipment_md,
             inputs=[dataset_path],
             outputs=[equipment_md],
+        )
+        
+        # Target dal percorso digitato a mano: solo all'uscita dal
+        # campo (blur) o con Invio (submit), non a ogni tasto.
+        dataset_path.blur(**_prefill_target_kwargs)
+        dataset_path.submit(**_prefill_target_kwargs)
+
+        # Anteprima RA/Dec sotto il Target (lookup in memoria)
+        target_name.change(
+            fn=_target_coords_md,
+            inputs=[target_name],
+            outputs=[target_coords],
         )
 
         # Settings applied reactively via .change() — immediate effect.

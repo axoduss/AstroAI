@@ -26,6 +26,7 @@ from pathlib import Path
 # {name: {"ra_hours": float, "dec_deg": float, "aliases": [str, ...]}}
 TARGET_CATALOG: dict[str, dict] = {}
 
+
 # ── Messier 1-110 ──────────────────────────────────────────────────────────────
 
 _MESSIER: list[tuple[str, float, float, list[str]]] = [
@@ -182,6 +183,42 @@ POPULAR_TARGETS: list[str] = [
 
 # ── Lookup / suggestion helpers ────────────────────────────────────────────────
 
+_FITS_EXTS = {".fits", ".fit", ".fts"}
+
+def _find_fits_files(
+    root: Path, max_files: int, max_depth: int = 3, max_dirs: int = 200
+) -> list[Path]:
+    """
+    Bounded, sorted depth-first search for FITS files. Stops as soon as
+    max_files are found, never descends deeper than max_depth and never
+    visits more than max_dirs directories — so a path like 'C:\\' cannot
+    trigger a full-disk scan.
+    """
+    found: list[Path] = []
+    stack: list[tuple[Path, int]] = [(root, 0)]
+    visited = 0
+    while stack and len(found) < max_files and visited < max_dirs:
+        directory, depth = stack.pop()
+        visited += 1
+        try:
+            entries = sorted(directory.iterdir(), key=lambda p: p.name.lower())
+        except OSError:
+            continue
+        subdirs: list[Path] = []
+        for entry in entries:
+            try:
+                if entry.is_file():
+                    if entry.suffix.lower() in _FITS_EXTS:
+                        found.append(entry)
+                        if len(found) >= max_files:
+                            break
+                elif entry.is_dir() and depth < max_depth:
+                    subdirs.append(entry)
+            except OSError:
+                continue
+        stack.extend(reversed(subdirs))  # keep alphabetical visiting order
+    return found
+
 
 def _normalize(s: str) -> str:
     """Lowercase, strip accents/punctuation, collapse whitespace. 'm-31' → 'm31'."""
@@ -324,29 +361,28 @@ def name_from_coords(ra_deg: float | None, dec_deg: float | None) -> str | None:
 
 def suggest_target_from_dataset(dataset_path: str | Path, max_files: int = 12) -> str | None:
     """
-    Read the first few FITS light frames of a dataset and suggest a target:
+    Read the first few FITS frames of a dataset and suggest a target:
     1) OBJECT/OBJNAME/TARGET header matched to the catalog,
     2) CRVAL1/CRVAL2 matched to the nearest catalog entry within 0.5°.
     Returns None when nothing matches — never raises.
     """
-    root = Path(dataset_path)
-    if not root.exists():
-        return None
-    fits_exts = {".fits", ".fit", ".fts"}
-    files: list[Path] = []
     try:
-        if root.is_file() and root.suffix.lower() in fits_exts:
-            files = [root]
+        root = Path(dataset_path)
+        if not root.exists():
+            return None
+        if root.is_file():
+            files = [root] if root.suffix.lower() in _FITS_EXTS else []
         else:
-            for f in sorted(root.rglob("*")):
-                if f.is_file() and f.suffix.lower() in fits_exts:
-                    files.append(f)
-                    if len(files) >= max_files:
-                        break
+            files = _find_fits_files(root, max_files)
     except Exception:
         return None
+    if not files:
+        return None
 
-    from astropy.io import fits as astropy_fits
+    try:
+        from astropy.io import fits as astropy_fits
+    except Exception:
+        return None
 
     for f in files:
         try:
@@ -354,11 +390,9 @@ def suggest_target_from_dataset(dataset_path: str | Path, max_files: int = 12) -
                 header = dict(hdul[0].header)
         except Exception:
             continue
-        # 1) explicit object name
         name = object_name_from_fits_header(header)
         if name:
             return name
-        # 2) WCS reference coordinates
         try:
             crval1 = header.get("CRVAL1")
             crval2 = header.get("CRVAL2")
@@ -369,4 +403,3 @@ def suggest_target_from_dataset(dataset_path: str | Path, max_files: int = 12) -
         except Exception:
             continue
     return None
-
