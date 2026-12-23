@@ -20,7 +20,8 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.prebuilt import ToolNode
-from langgraph.types import interrupt
+from langgraph.types import interrupt, Command
+from langgraph.graph import END
 
 from muphrid.graph import review as review_ctl
 from muphrid.graph.hitl import (
@@ -2544,12 +2545,50 @@ _AUTONOMOUS_NUDGE = (
 )
 
 
+def _is_final_delivery(state: AstroState) -> bool:
+    """
+    True when a text-only response in the current phase is the agent presenting
+    the finished result to the user, not stalling.
+
+    EXPORT is the last actionable phase: once export_done is set (direct export
+    committed, or tentative export committed after HITL approval) there are no
+    productive tool calls left — the export tool has run, advance_phase to
+    COMPLETE is the only remaining action, and a closing summary to the user is
+    legitimate work. Nudging (and eventually NudgeLimitError) there was a false
+    positive: the run was finished, the agent was just saying so.
+
+    Deliberately narrow, so the anti-loop backstop keeps its teeth:
+    - EXPORT with export_done NOT set → not final delivery (the agent still
+      owes an export_final call, and text-only turns there ARE stalling);
+    - EXPORT with a pending tentative export (HITL gate still to approve or
+      commit) → not final delivery either: the artifacts are still staged;
+    - an open review_session → the HITL loop owns the conversation, never
+      short-circuit it here.
+    """
+    if state.get("phase") != ProcessingPhase.EXPORT:
+        return False
+    if review_ctl.active_review_session(state) is not None:
+        return False
+    metadata = state.get("metadata", {}) or {}
+    if not metadata.get("export_done"):
+        return False
+    # A staged-but-uncommitted tentative export means the pipeline is not done
+    # even though export_done was optimistically set by the staging call.
+    if metadata.get("tentative_export"):
+        return False
+    return True
+
+
 def agent_chat(state: AstroState) -> dict[str, Any]:
     """
     Handle text-only agent responses outside of active HITL.
 
-    Always nudges the agent to call a tool. Human interaction only happens
-    through hitl_check interrupts at configured checkpoints.
+    Final delivery in EXPORT (export done, nothing staged, no open gate) is
+    tolerated: the graph ends and the agent's closing text reaches the user
+    instead of being punished with a nudge loop and NudgeLimitError.
+    Every other text-only turn is still nudged toward calling a tool, and the
+    consecutive_text_only backstop still raises NudgeLimitError after
+    MAX_AUTONOMOUS_NUDGES turns.
     """
     messages = state.get("messages", [])
     phase = state.get("phase", ProcessingPhase.INGEST)
@@ -2560,6 +2599,17 @@ def agent_chat(state: AstroState) -> dict[str, Any]:
         last = messages[-1]
         if isinstance(last, AIMessage):
             agent_text = text_content(last.content)
+
+    # Final delivery: the work of the last actionable phase is complete and
+    # the agent is presenting the result. Deliver the text; do not nudge.
+    # The phase is left as-is: the operator (or a later advance_phase) owns
+    # the COMPLETE transition, we only stop the nudge loop.
+    if _is_final_delivery(state):
+        logger.info(
+            f"agent_chat: final delivery in EXPORT — closing text delivered, "
+            f"no nudge | agent said: {agent_text[:200]}"
+        )
+        return Command(goto=END, update={"messages": []})
 
     # Count consecutive text-only responses to catch loops
     import os
