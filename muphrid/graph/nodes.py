@@ -2410,11 +2410,21 @@ def hitl_check(state: AstroState) -> dict[str, Any]:
                 approval_lines.extend(committed_lines)
             if rationale:
                 approval_lines.append(f"Rationale: {rationale}")
-            approval_lines.append("Continue to completion.")
+            approval_lines.append(
+                "The pipeline is COMPLETE. Reply with a short final summary "
+                "for the user. No further tool calls are required."
+            )
+            
+            # Stato esplicito di fine pipeline: export committato, niente in staging.
+            # Si parte dalla metadata eventualmente restituita da commit_update.
+            final_meta = dict(commit_update.get("metadata") or {})
+            final_meta["export_done"] = True
+            final_meta["tentative_export"] = False
 
             export_update = {
                 **commit_update,
                 "active_hitl": False,
+                "metadata": final_meta,
                 "review_session": review_ctl.close_review_session(
                     state.get("review_session"),
                     reason="export_approved",
@@ -2544,6 +2554,18 @@ _AUTONOMOUS_NUDGE = (
     "State and the available tools are unchanged from before that turn."
 )
 
+def _export_approved_in_history(messages: list) -> bool:
+    """True se l'ultimo evento di export nella cronologia è un'approvazione umana.
+    Un export_final eseguito DOPO l'approvazione (nuovo staging) annulla il segnale."""
+    for msg in reversed(messages or []):
+        if isinstance(msg, ToolMessage) and getattr(msg, "name", None) == "export_final":
+            return False
+        if isinstance(msg, HumanMessage) and text_content(msg.content).startswith(
+            "HUMAN APPROVED EXPORT"
+        ):
+            return True
+    return False
+
 
 def _is_final_delivery(state: AstroState) -> bool:
     """
@@ -2570,6 +2592,8 @@ def _is_final_delivery(state: AstroState) -> bool:
     if review_ctl.active_review_session(state) is not None:
         return False
     metadata = state.get("metadata", {}) or {}
+    if _export_approved_in_history(state.get("messages", [])):
+        return True
     if not metadata.get("export_done"):
         return False
     # A staged-but-uncommitted tentative export means the pipeline is not done
@@ -2579,7 +2603,7 @@ def _is_final_delivery(state: AstroState) -> bool:
     return True
 
 
-def agent_chat(state: AstroState) -> dict[str, Any]:
+def agent_chat(state: AstroState) -> dict[str, Any] | Command:
     """
     Handle text-only agent responses outside of active HITL.
 
@@ -2609,7 +2633,7 @@ def agent_chat(state: AstroState) -> dict[str, Any]:
             f"agent_chat: final delivery in EXPORT — closing text delivered, "
             f"no nudge | agent said: {agent_text[:200]}"
         )
-        return Command(goto=END, update={"messages": []})
+        return Command(goto=END)
 
     # Count consecutive text-only responses to catch loops
     import os
@@ -2678,5 +2702,9 @@ def route_after_agent(state: AstroState) -> str:
     # hitl_check which will re-fire interrupt() for the human to continue.
     if review_ctl.active_review_session(state):
         return "hitl_check"
+
+    # Export concluso: il testo è il riepilogo finale, non uno stallo
+    if _is_final_delivery(state):
+        return "__end__"
 
     return "agent_chat"
