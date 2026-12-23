@@ -802,7 +802,7 @@ def _parse_stream_chunks(
                     except (json.JSONDecodeError, KeyError):
                         pass
 
-                display_text = result_text[:500] + "..." if len(result_text) > 500 else result_text
+                display_text = result_text[:5000] + "..." if len(result_text) > 5000 else result_text
                 activity_log.append({
                     "role": "assistant",
                     "content": f"**{msg.name}** result",
@@ -1190,7 +1190,7 @@ async def start_session(
     err = _llm_preflight()
     if err:
         chat_messages.append({"role": "assistant", "content": err})
-        yield chat_messages, activity_log, gallery_images, pool_gallery_images, variant_pool, proposal, state
+        yield chat_messages, activity_log, gallery_images, pool_gallery_images, variant_pool, proposal, state, confirm_hidden
         return
 
     # Parse remove_stars dropdown value
@@ -1669,7 +1669,7 @@ async def resume_session(
     err = _llm_preflight()
     if err:
         chat_messages.append({"role": "assistant", "content": err})
-        yield chat_messages, activity_log, gallery_images, pool_gallery_images, variant_pool, proposal, state
+        yield chat_messages, activity_log, gallery_images, pool_gallery_images, variant_pool, proposal, state, confirm_hidden
         return
 
     # Clear UI state from any prior session in this Gradio process before
@@ -1874,7 +1874,7 @@ async def _check_resume_diffs(
     err = _llm_preflight()
     if err:
         chat_messages.append({"role": "assistant", "content": err})
-        yield chat_messages, activity_log, gallery_images, pool_gallery_images, variant_pool, proposal, state
+        yield chat_messages, activity_log, gallery_images, pool_gallery_images, variant_pool, proposal, state, confirm_hidden
         return
 
     # Look up the original session's settings
