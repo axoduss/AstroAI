@@ -2206,7 +2206,7 @@ def build_app() -> gr.Blocks:
         opacity: .7;
     }
     .mu-approve-btn { min-height: 46px; font-weight: 600; }
-    /* ── Allineamento bottone Sfoglia ↔ textbox Dataset path ──
+    /* ── Allineamento bottone Sfoglia ↔ textbox Dataset path ── */
     .mu-browse-row {
         display: flex !important;
         flex-wrap: nowrap !important;
