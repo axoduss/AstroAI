@@ -33,10 +33,12 @@ from pathlib import Path
 from typing import Annotated
 
 from langchain_core.tools import tool
+from langchain_core.tools.base import InjectedToolCallId
 from langgraph.prebuilt import InjectedState
 from pydantic import BaseModel, Field
 
 from muphrid.graph.state import AstroState
+from muphrid.tools._guards import current_image_or_error, require_state_key_or_error
 from muphrid.tools._siril import run_siril_script
 
 
@@ -85,6 +87,7 @@ def extract_narrowband(
     extraction_type: str = "ha_oiii",
     upscale_ha: bool = False,
     resample: str | None = None,
+    tool_call_id: Annotated[str, InjectedToolCallId] = None,
     state: Annotated[AstroState, InjectedState] = None,
 ) -> dict:
     """
@@ -105,12 +108,27 @@ def extract_narrowband(
       HOO: R=$Ha$ G=$OIII$ B=$OIII$
       SHO: R=$Ha$ G=$Ha$*0.3+$OIII$*0.7 B=$OIII$
     """
-    working_dir = state["dataset"]["working_dir"]
-    image_path = state["paths"]["current_image"]
+    working_dir, wdir_err = require_state_key_or_error(
+        state, tool_call_id, ("dataset", "working_dir"),
+        prerequisite="ingest_dataset",
+        what="extract_narrowband (it needs the dataset working directory)",
+    )
+    if wdir_err is not None:
+        return wdir_err
 
-    img_path = Path(image_path)
+    img_path, img_err = current_image_or_error(
+        state, tool_call_id,
+        prerequisite="ingest (CFA extraction runs on the raw master light)",
+        extra_hint=(
+            "extract_narrowband needs a Bayer-mosaic CFA FITS in "
+            "paths.current_image."
+        ),
+    )
+    if img_err is not None:
+        return img_err
+
     if not img_path.exists():
-        raise FileNotFoundError(f"Image not found: {image_path}")
+        raise FileNotFoundError(f"Image not found: {img_path}")
 
     stem = img_path.stem
     commands: list[str] = [f"load {stem}"]

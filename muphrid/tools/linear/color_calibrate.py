@@ -38,6 +38,7 @@ from pydantic import BaseModel, Field
 from muphrid.equipment import equipment_from_state
 from muphrid.graph.state import AstroState
 from muphrid.tools._siril import SirilError, SirilResult, run_siril_script
+from muphrid.tools._guards import current_image_or_error
 
 
 # ── Pydantic input schemas ────────────────────────────────────────────────────
@@ -493,7 +494,9 @@ def color_calibrate(
     call resolve_target so acquisition_meta.target_coords carries a hint.
     """
     working_dir = state["dataset"]["working_dir"]
-    image_path = state["paths"]["current_image"]
+    image_path, _gs_err = current_image_or_error(state, tool_call_id)
+    if _gs_err is not None:
+        return _gs_err
 
     if spcc_options is None:
         spcc_options = SpccOptions()

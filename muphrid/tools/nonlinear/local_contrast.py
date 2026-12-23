@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 
 from muphrid.graph.state import AstroState
 from muphrid.tools._siril import run_siril_script
+from muphrid.tools._guards import current_image_or_error
 
 
 # ── Pydantic input schema ──────────────────────────────────────────────────────
@@ -194,7 +195,9 @@ def local_contrast_enhance(
     output.
     """
     working_dir = state["dataset"]["working_dir"]
-    image_path = state["paths"]["current_image"]
+    image_path, _gs_err = current_image_or_error(state, tool_call_id)
+    if _gs_err is not None:
+        return _gs_err
 
     if clahe_options is None:
         clahe_options = ClaheOptions()

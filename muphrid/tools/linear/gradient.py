@@ -55,6 +55,7 @@ from pydantic import BaseModel, Field
 from muphrid.config import load_settings
 from muphrid.graph.state import AstroState
 from muphrid.hardware import get_hardware_info
+from muphrid.tools._guards import current_image_or_error, require_state_key_or_error
 from muphrid.tools._siril import run_siril_script
 
 logger = logging.getLogger(__name__)
@@ -445,7 +446,15 @@ def remove_gradient(
     preserved as paths.pre_gradient_image. Variant naming is auto-generated
     from method + parameters; pass-through chaining adds a 'chain_' prefix.
     """
-    working_dir = state["dataset"]["working_dir"]
+    working_dir, wd_err = require_state_key_or_error(
+        state, tool_call_id, ("dataset", "working_dir"),
+        prerequisite="ingest_dataset", what="remove_gradient",
+    )
+    if wd_err is not None:
+        return wd_err
+    image_path, ci_err = current_image_or_error(state, tool_call_id)
+    if ci_err is not None:
+        return ci_err
 
     method_norm = method.lower()
     if method_norm not in ("graxpert", "polynomial", "rbf"):
@@ -468,12 +477,12 @@ def remove_gradient(
 
     # Determine source image
     if chain:
-        image_path = state["paths"]["current_image"]
+        image_path = state["paths"].get("current_image")
         original_image_path = state["paths"].get("pre_gradient_image") or image_path
     else:
         original_image_path = (
             state["paths"].get("pre_gradient_image")
-            or state["paths"]["current_image"]
+            or state["paths"].get("current_image")
         )
         image_path = original_image_path
 

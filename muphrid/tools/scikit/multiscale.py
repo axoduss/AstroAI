@@ -46,6 +46,7 @@ from pydantic import BaseModel, Field
 from scipy.ndimage import convolve1d
 
 from muphrid.graph.state import AstroState
+from muphrid.tools._guards import current_image_or_error
 
 
 # ── B3-spline à trous transform ────────────────────────────────────────────────
@@ -367,7 +368,10 @@ def multiscale_process(
     [1/16, 4/16, 6/16, 4/16, 1/16] and inter-scale holes (stride=2^i).
     """
     working_dir = state["dataset"]["working_dir"]
-    image_path = state["paths"]["current_image"]
+    image_path, _gs_err = current_image_or_error(state, tool_call_id)
+    if _gs_err is not None:
+        return _gs_err
+
     latest_mask = state["paths"].get("latest_mask") if use_latest_mask else None
 
     if scale_operations is None:

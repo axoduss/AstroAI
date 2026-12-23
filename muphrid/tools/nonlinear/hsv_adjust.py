@@ -42,6 +42,7 @@ from langgraph.types import Command
 from pydantic import BaseModel, Field
 
 from muphrid.graph.state import AstroState
+from muphrid.tools._guards import current_image_or_error, require_state_key_or_error
 
 logger = logging.getLogger(__name__)
 
@@ -312,8 +313,15 @@ def hsv_adjust(
     At least one curve must be provided. Mono inputs are not supported.
     Output is promoted to paths.current_image.
     """
-    working_dir = state["dataset"]["working_dir"]
-    image_path = state["paths"]["current_image"]
+    working_dir, err = require_state_key_or_error(
+        state, tool_call_id, ("dataset", "working_dir"),
+        prerequisite="ingest_dataset", what="hsv_adjust",
+    )
+    if err is not None:
+        return err
+    image_path, err = current_image_or_error(state, tool_call_id, what="hsv_adjust")
+    if err is not None:
+        return err
 
     img_path = Path(image_path)
     if not img_path.exists():

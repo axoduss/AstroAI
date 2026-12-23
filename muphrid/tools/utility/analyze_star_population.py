@@ -189,6 +189,9 @@ def _percentile_rank(values: np.ndarray) -> np.ndarray:
     return ranks / (len(values) - 1)
 
 
+from muphrid.tools._guards import current_image_or_error
+
+
 def _compose_score(
     peak: np.ndarray,
     chroma: np.ndarray,
@@ -238,10 +241,15 @@ def analyze_star_population(
 
     Read-only: does not modify paths or metadata.
     """
-    image_path = state["paths"]["current_image"]
-    img_path = Path(image_path)
+    img_path, err = current_image_or_error(
+        state, tool_call_id,
+        prerequisite="siril_stack",
+        extra_hint="analyze_star_population detects stars on the stacked/processed image.",
+    )
+    if err is not None:
+        return err
     if not img_path.exists():
-        raise FileNotFoundError(f"Image not found: {image_path}")
+        raise FileNotFoundError(f"Image not found: {img_path}")
 
     data, is_color = _load_fits(img_path)
     lum = _luminance(data)

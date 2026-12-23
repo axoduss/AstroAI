@@ -33,6 +33,7 @@ from pydantic import BaseModel, Field
 
 from muphrid.graph.state import AstroState
 from muphrid.tools._siril import run_siril_script
+from muphrid.tools._guards import current_image_or_error, require_state_key_or_error
 
 
 # ── Pydantic input schema ──────────────────────────────────────────────────────
@@ -154,8 +155,16 @@ def auto_crop(
         threshold: Auto mode border detection threshold (default 0.01).
         x, y, w, h: Manual mode crop coordinates (top-left + size in pixels).
     """
-    working_dir = state["dataset"]["working_dir"]
-    image_path = state["paths"]["current_image"]
+    working_dir, wd_err = require_state_key_or_error(
+        state, tool_call_id, ("dataset", "working_dir"),
+        prerequisite="ingest_dataset", what="auto_crop",
+    )
+    if wd_err is not None:
+        return wd_err
+    image_path, _gs_err = current_image_or_error(state, tool_call_id)
+    if _gs_err is not None:
+        return _gs_err
+
     if not image_path:
         raise ValueError("current_image not found in state. Run siril_stack first.")
 

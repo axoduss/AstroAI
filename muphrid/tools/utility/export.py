@@ -57,6 +57,7 @@ from langgraph.types import Command
 from pydantic import BaseModel, Field
 
 from muphrid.graph.state import AstroState
+from muphrid.tools._guards import current_image_or_error, require_state_key_or_error
 from muphrid.tools._siril import run_siril_script
 
 
@@ -314,8 +315,25 @@ def export_final(
     and the backend approval path moves files into output_dir. The model
     does not decide whether final export review is tentative.
     """
-    working_dir = state["dataset"]["working_dir"]
-    image_path = state["paths"]["current_image"]
+    working_dir, wdir_err = require_state_key_or_error(
+        state, tool_call_id, ("dataset", "working_dir"),
+        prerequisite="ingest_dataset",
+        what="export_final (it needs the dataset working directory)",
+    )
+    if wdir_err is not None:
+        return wdir_err
+
+    img_path, img_err = current_image_or_error(
+        state, tool_call_id,
+        prerequisite="the stretch/export pipeline",
+        extra_hint=(
+            "export_final exports the finished image; run the full pipeline "
+            "(including stretch_image) before exporting."
+        ),
+    )
+    if img_err is not None:
+        return img_err
+    image_path = str(img_path)
 
     # State authority: source_profile is selected from image_space, not the
     # diagnostic heuristic. Refuse if state is missing/invalid — exporting

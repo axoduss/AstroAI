@@ -27,6 +27,7 @@ from langgraph.types import Command
 from pydantic import BaseModel, Field
 
 from muphrid.graph.state import AstroState
+from muphrid.tools._guards import current_image_or_error, require_state_key_or_error
 from muphrid.tools._siril import fits_has_nan, run_siril_script
 
 
@@ -351,14 +352,32 @@ def stretch_image(
     - autostretch: Siril automatic histogram-based stretch (see
       AutostretchOptions).
     """
-    working_dir = state["dataset"]["working_dir"]
+    working_dir, wdir_err = require_state_key_or_error(
+        state, tool_call_id, ("dataset", "working_dir"),
+        prerequisite="ingest_dataset",
+        what="stretch_image (it needs the dataset working directory)",
+    )
+    if wdir_err is not None:
+        return wdir_err
+
     metadata = state.get("metadata", {})
 
     # Always stretch from the linear master, not a previous variant.
     # First call saves the linear image as pre_stretch_image in metadata.
     # Subsequent calls load from that, so all variants are independent.
     pre_stretch = metadata.get("pre_stretch_image")
-    image_path = pre_stretch if pre_stretch else state["paths"]["current_image"]
+    image_path = pre_stretch if pre_stretch else (state.get("paths") or {}).get("current_image")
+
+    if not image_path or not str(image_path).strip():
+        return current_image_or_error(
+            state, tool_call_id,
+            prerequisite="siril_stack",
+            extra_hint=(
+                "stretch_image needs the linear master light produced by "
+                "siril_stack; stretch_image itself flips image_space to "
+                "'display' when it succeeds."
+            ),
+        )[1]
 
     if asinh_options is None:
         asinh_options = AsinhOptions()
@@ -546,7 +565,7 @@ def stretch_image(
     # inspectable by the registry's structural drift check, which only
     # walks dict literals (no name references).
     new_pre_stretch = (
-        state["paths"]["current_image"]
+        state["paths"].get("current_image")
         if metadata.get("pre_stretch_image") is None
         else metadata.get("pre_stretch_image")
     )

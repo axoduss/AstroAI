@@ -35,6 +35,7 @@ from skimage.filters import gaussian
 from skimage.morphology import binary_dilation, binary_erosion, diamond, disk, square
 
 from muphrid.graph.state import AstroState
+from muphrid.tools._guards import current_image_or_error, require_state_key_or_error
 
 _FOOTPRINT_BUILDERS = {
     "disk": disk,
@@ -411,8 +412,15 @@ def create_mask(
     modified — apply the mask via pixel_math or via the masked_process
     compound tool.
     """
-    working_dir = state["dataset"]["working_dir"]
-    image_path = state["paths"]["current_image"]
+    working_dir, wd_err = require_state_key_or_error(
+        state, tool_call_id, ("dataset", "working_dir"),
+        prerequisite="ingest_dataset", what="create_mask",
+    )
+    if wd_err is not None:
+        return wd_err
+    image_path, _gs_err = current_image_or_error(state, tool_call_id)
+    if _gs_err is not None:
+        return _gs_err
 
     if luminance_options is None:
         luminance_options = LuminanceOptions()

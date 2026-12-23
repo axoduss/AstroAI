@@ -48,6 +48,7 @@ from muphrid.config import load_settings
 from muphrid.graph.state import AstroState
 from muphrid.tools._siril import run_siril_script
 from muphrid.tools._siril import SirilError
+from muphrid.tools._guards import current_image_or_error
 
 logger = logging.getLogger(__name__)
 
@@ -649,7 +650,9 @@ def noise_reduction(
     '_bilateral_denoise' (bilateral).
     """
     working_dir = state["dataset"]["working_dir"]
-    image_path = state["paths"]["current_image"]
+    image_path, _gs_err = current_image_or_error(state, tool_call_id)
+    if _gs_err is not None:
+        return _gs_err
 
     method_norm = method.lower()
     if method_norm not in ("graxpert", "siril", "bilateral"):

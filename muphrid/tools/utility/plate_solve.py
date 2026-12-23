@@ -34,6 +34,7 @@ from langgraph.prebuilt import InjectedState
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
+from muphrid.tools._guards import current_image_or_error, require_state_key_or_error
 from muphrid.equipment import equipment_from_state
 from muphrid.graph.state import AstroState
 from muphrid.tools._siril import SirilError, run_siril_script, siril_script_path
@@ -446,6 +447,11 @@ def plate_solve(
         keep failing. Needs astap.exe + one star database (D05/D20/D50/D80).
 
     State contract:
+      paths.current_image — REQUIRED, the image to solve. It is only set
+        after siril_stack produces the integrated master light: on a fresh
+        dataset (ingest phase) this tool returns a structured error telling
+        you to run the preprocessing pipeline first. It takes no path
+        argument — it reads the current image from state.
       Required (refused when null):
         acquisition_meta.focal_length_mm
         acquisition_meta.pixel_size_um
@@ -468,10 +474,38 @@ def plate_solve(
       - ASTAP exit code meanings come back in the failure message (1 = no
         solution, 2 = too few stars, 32/33 = star database problem).
     """
-    working_dir = state["dataset"]["working_dir"]
-    image_path = state["paths"]["current_image"]
+    # Defensive state reads: on a fresh run (pre-stack) current_image is
+    # None and Path(None) raises an opaque os.fspath TypeError, which the
+    # stuck-loop detector counts as a failure and the LLM retries blindly.
+    # Return a structured, actionable tool error instead.
+    working_dir, wdir_err = require_state_key_or_error(
+        state, tool_call_id, ("dataset", "working_dir"),
+        prerequisite="ingest_dataset",
+        what="plate_solve (it needs the dataset working directory)",
+    )
+    if wdir_err is not None:
+        return wdir_err
 
-    img_path = Path(image_path)
+    image_path = (state.get("paths") or {}).get("current_image")
+    if not image_path or not str(image_path).strip():
+        return _failure_message({
+            "status": "failed",
+            "error": "plate_solve needs an image to solve, but paths.current_image "
+                     "is not set in state (it is None on a fresh dataset).",
+            "what_to_do": (
+                "Plate solving runs on the integrated master light. Follow the "
+                "pipeline first: ingest_dataset → build_masters (bias, dark, flat) "
+                "→ calibrate_lights → siril_register → siril_stack. Then call "
+                "plate_solve again — do NOT retry it before stacking: without a "
+                "stacked image it will keep failing with this same error."
+            ),
+            "current_phase_hint": (
+                "Also make sure resolve_target has populated "
+                "acquisition_meta.target_coords before solving."
+            ),
+        }, tool_call_id)
+
+    img_path = Path(str(image_path))
     if not img_path.exists():
         raise FileNotFoundError(f"Image not found: {image_path}")
 

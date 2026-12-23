@@ -70,6 +70,7 @@ from langgraph.types import Command
 from pydantic import BaseModel, Field
 
 from muphrid.graph.state import AstroState
+from muphrid.tools._guards import current_image_or_error
 
 logger = logging.getLogger(__name__)
 
@@ -499,6 +500,21 @@ def hdr_composite(
             f"hdr_composite: unknown blend_mode '{blend_mode}'. "
             f"Valid: linear, luminosity."
         )
+
+    # Defensive: the composite blends two stretches of the current image.
+    # With current_image unset (fresh dataset) the subgraph would fail deep
+    # inside stretch/create_mask on Path(None); refuse with a clear error.
+    _baseline, base_err = current_image_or_error(
+        state, tool_call_id,
+        prerequisite="the stretch pipeline",
+        extra_hint=(
+            "hdr_composite stretches the current image twice (base + core) and "
+            "blends the results under a mask — it needs a stacked, linear image "
+            "in paths.current_image."
+        ),
+    )
+    if base_err is not None:
+        return base_err
 
     # Pydantic union may have produced a dict or the typed model — normalize.
     if isinstance(mask, HDRMaskSpec):

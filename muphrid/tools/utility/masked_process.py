@@ -62,6 +62,7 @@ from langgraph.types import Command
 from pydantic import BaseModel, Field
 
 from muphrid.graph.state import AstroState
+from muphrid.tools._guards import current_image_or_error
 
 logger = logging.getLogger(__name__)
 
@@ -367,6 +368,21 @@ def masked_process(
     # Resolve the inner-tool name early for a clear error message before
     # any subgraph state is constructed.
     _resolve_inner_tool(inner_tool)
+
+    # Defensive: the subgraph reads paths.current_image deep inside
+    # inner tools (Path(None) → opaque os.fspath TypeError). Refuse
+    # with a structured error when there is no working image.
+    _baseline, base_err = current_image_or_error(
+        state, tool_call_id,
+        prerequisite="siril_stack",
+        extra_hint=(
+            "masked_process applies an image-modifying tool under a mask "
+            "to the working image — it needs a stacked image in "
+            "paths.current_image."
+        ),
+    )
+    if base_err is not None:
+        return base_err
 
     if isinstance(mask, MaskSpec):
         mask_payload = mask.model_dump(exclude_none=True)
