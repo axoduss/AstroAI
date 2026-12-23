@@ -2207,27 +2207,44 @@ def build_app() -> gr.Blocks:
     }
     .mu-approve-btn { min-height: 46px; font-weight: 600; }
     /* ── Allineamento bottone Sfoglia ↔ textbox Dataset path ── */
+    /* ── Badge etichetta Dataset path ── */
+    .mu-field-label {
+        padding: 0 !important;
+        margin: 0 0 0.4rem !important;
+        min-height: 0 !important;
+    }
+    .mu-badge {
+        display: inline-block;
+        padding: 0.2rem 0.6rem;
+        border-radius: 6px;
+        background: #2563eb;      /* stesso blu del badge attuale */
+        color: #ffffff;
+        font-weight: 600;
+        font-size: 0.85rem;
+    }
+
+    /* ── Riga campo + pulsante ── */
     .mu-browse-row {
         display: flex !important;
         flex-wrap: nowrap !important;
-        align-items: flex-end !important;
+        align-items: stretch !important;   /* stessa altezza per entrambi */
         gap: 0.4rem !important;
     }
     .mu-browse-row > .mu-dataset-input {
         flex: 1 1 auto !important;
         min-width: 0 !important;
-    }
-    .mu-dataset-input textarea {
-        word-break: break-all;          /* a capo ordinato sui separatori del percorso */
+        padding: 0 !important;
+        margin: 0 !important;
     }
     .mu-browse-btn {
         flex: 0 0 48px !important;
         width: 48px !important;
-        height: 42px !important;
-        min-height: 42px !important;
-        margin-bottom: var(--block-padding, 0.5rem) !important;
-        font-size: 1.2rem !important;
+        min-width: 48px !important;
+        height: auto !important;           /* si adatta all'altezza dell'input */
+        min-height: 0 !important;
+        margin: 0 !important;
         padding: 0 !important;
+        font-size: 1.2rem !important;
     }
 
     /* ── Messaggio di stato: niente barra di scorrimento ── */
@@ -2298,22 +2315,26 @@ def build_app() -> gr.Blocks:
                     with gr.Column(scale=3, min_width=280, elem_classes=["mu-panel"]):
                         gr.Markdown("### Sessione", elem_classes=["mu-title"])
 
-                        with gr.Accordion("▶ Nuova sessione", open=True):                                
-                            with gr.Row(equal_height=False, elem_classes=["mu-browse-row"]):
+                        with gr.Accordion("▶ Nuova sessione", open=True):    
+                            gr.HTML(
+                                '<span class="mu-badge">Dataset path</span>',
+                                elem_classes=["mu-field-label"],
+                            )                            
+                            with gr.Row(equal_height=True, elem_classes=["mu-browse-row"]):
                                 dataset_path = gr.Textbox(
-                                    label="Dataset path",
+                                    show_label=False,      # l'etichetta è il badge sopra
+                                    container=False,       # niente padding extra: stessa altezza del pulsante
                                     placeholder="/path/to/dataset",
                                     scale=1,
                                     min_width=0,
                                     lines=1,
-                                    max_lines=3,
+                                    max_lines=1,           # una riga: il percorso lungo scorre dentro il campo
                                     elem_classes=["mu-dataset-input"],
                                 )
                                 browse_btn = gr.Button(
                                     "📂",
                                     scale=0,
                                     min_width=48,
-                                    size="sm",
                                     elem_classes=["mu-browse-btn"],
                                 )
                             browse_status = gr.Markdown("", elem_classes=["mu-browse-status"])
