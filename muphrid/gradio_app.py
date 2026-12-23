@@ -2126,7 +2126,7 @@ def _browse_dataset_folder(current: str = ""):
     if not chosen:
         # Cancelled or nothing selected: leave the textbox unchanged, no noise
         return gr.update(), ""
-    return gr.update(value=chosen), f"✅ Cartella selezionata: {chosen}"
+    return gr.update(value=chosen), f"✅ Cartella selezionata"
 
 
 def _update_fits_equipment_md(dataset_path) -> str:
@@ -2265,7 +2265,7 @@ def build_app() -> gr.Blocks:
 
                 # ── Header ───────────────────────────────────────────────────
         gr.Markdown(
-            "# 🔭 Muphrid\nAgente LLM per il post-processing astrofotografico",
+            "# 🔭 AstroAI\nAgente LLM per il post-processing astrofotografico",
             elem_classes=["mu-header"],
         )
 
@@ -2287,7 +2287,7 @@ def build_app() -> gr.Blocks:
                             )
                             with gr.Row(equal_height=True, elem_classes=["mu-browse-row"]):
                                 browse_btn = gr.Button(
-                                    "📂 Sfoglia",
+                                    "📂",
                                     scale=0,
                                     elem_classes=["mu-browse-btn"],
                                 )
