@@ -220,7 +220,7 @@ def _ai_executor_lines() -> list[str]:
         exec_graxpert = "GPU (DirectML/CUDA)" if gpu_on else "CPU (-gpu false)"
         lines.append(f"- **GraXpert — denoise:** {exec_graxpert}"
                      + ("" if gpu_on else " — senza GPU compatibile l'ONNX/DirectML "
-                       "andrebbe in errore, quindi Muphrid forza la CPU"))
+                       "andrebbe in errore, quindi forza la CPU"))
         lines.append("- **GraXpert — gradient extraction (BGE):** CPU "
                      "(il sotto-comando di GraXpert gira su CPU internamente)")
         sn = starnet_acceleration()
@@ -1190,7 +1190,7 @@ async def start_session(
     err = _llm_preflight()
     if err:
         chat_messages.append({"role": "assistant", "content": err})
-        yield chat_messages, activity_log, gallery_images, pool_gallery_images, variant_pool, proposal, state, confirm_hidden
+        yield chat_messages, activity_log, gallery_images, pool_gallery_images, variant_pool, proposal, state
         return
 
     # Parse remove_stars dropdown value
@@ -1393,6 +1393,19 @@ async def send_message(
     # turn in the background.)
     chat_messages.append({"role": "user", "content": user_text})
     yield chat_messages, activity_log, gallery_images, pool_gallery_images, variant_pool, proposal, state, ""
+    
+    try:
+        snap = await _GRAPH.aget_state(config)
+        gate_open = review_ctl.review_is_open((snap.values or {}).get("review_session"))
+    except Exception:
+        gate_open = True
+    if gate_open:
+        stream_input = Command(resume=review_ctl.feedback_resume_event(user_text))
+    else:
+        await _GRAPH.aupdate_state(config, {"messages": [HumanMessage(content=user_text)]})
+        stream_input = None
+    
+    
 
     try:
         async for chat_msgs, act_log, gal_imgs, pool_gal_imgs, vpool, vprop in _stream_graph(
@@ -1669,7 +1682,7 @@ async def resume_session(
     err = _llm_preflight()
     if err:
         chat_messages.append({"role": "assistant", "content": err})
-        yield chat_messages, activity_log, gallery_images, pool_gallery_images, variant_pool, proposal, state, confirm_hidden
+        yield chat_messages, activity_log, gallery_images, pool_gallery_images, variant_pool, proposal, state
         return
 
     # Clear UI state from any prior session in this Gradio process before
@@ -2444,7 +2457,7 @@ def build_app() -> gr.Blocks:
     # the caller (main()) is responsible for passing css= to launch().
     # We attach the CSS as an attribute on the returned Blocks so
     # main() can pick it up without having to import blocks_css.
-    with gr.Blocks(title="Muphrid") as app:
+    with gr.Blocks(title="AstroAI") as app:
         app._muphrid_css = blocks_css # consumed by main() at launch time
         session_state = gr.State({
             "thread_id": None,
@@ -2713,7 +2726,7 @@ def build_app() -> gr.Blocks:
                     with gr.Column(scale=5, min_width=380, elem_classes=["mu-panel"]):
                         gr.Markdown("### Conversazione", elem_classes=["mu-title"])
                         chatbot = gr.Chatbot(
-                            label="Muphrid",
+                            label="AstroAI",
                             value=[],
                             height=460,
                             buttons=["copy", "copy_all"],
@@ -3196,9 +3209,13 @@ def build_app() -> gr.Blocks:
             fn=_apply_ui_settings,
             inputs=_apply_inputs,
         ).then(
+            fn=_stream_start, inputs=None, outputs=[is_streaming_state],
+        ).then(
             fn=_check_resume_diffs,
             inputs=[resume_id, chatbot, activity, gallery, pool_gallery, variant_pool_state, proposal_state, session_state],
             outputs=[chatbot, activity, gallery, pool_gallery, variant_pool_state, proposal_state, session_state, confirm_resume_btn],
+        ).then(
+            fn=_stream_end, inputs=None, outputs=[is_streaming_state],
         )
 
         # Confirm Resume: lock controls → stream → unlock.

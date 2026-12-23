@@ -197,6 +197,10 @@ class PlateSolveOptions(BaseModel):
         default=False,
         description="Blind resolution solve (with localasnet).",
     )
+    force: bool = Field(
+        default=False,
+        description="Re-run plate solving even if the FITS header already has a valid WCS.",
+    )
 
 
 class ColorCalibrateInput(BaseModel):
@@ -489,9 +493,13 @@ def color_calibrate(
 
     Raises ValueError when required state is null
     (acquisition_meta.focal_length_mm or acquisition_meta.pixel_size_um).
+    If the FITS header already has a WCS (e.g. from plate_solve), plate
+    solving is skipped; set platesolve_options.force=True to re-solve.
     Raises RuntimeError when plate solving fails on the input image; retry
     with adjusted platesolve_options (lower sigma, relax=True) or first
     call resolve_target so acquisition_meta.target_coords carries a hint.
+    If the error says ENVIRONMENT ERROR (network), do NOT retry: stop and
+    ask the human.
     """
     working_dir = state["dataset"]["working_dir"]
     image_path, _gs_err = current_image_or_error(state, tool_call_id)
@@ -519,10 +527,18 @@ def color_calibrate(
     stem = img_path.stem
     output_stem = f"{stem}_cc"
 
-    platesolve_cmds = _build_platesolve_cmds_for_color_calibrate(
-        resolved_fl, px_size, resolved_coords, platesolve_options
-    )
-    platesolve_cmd = platesolve_cmds[-1] # for diagnostics
+    # Riusa la WCS già presente nell'header (es. scritta da plate_solve)
+    pre_wcs = _read_wcs_from_fits(img_path, pixel_size_um=px_size)
+    has_wcs = pre_wcs.get("ra") is not None and pre_wcs.get("dec") is not None
+
+    if has_wcs and not platesolve_options.force:
+        platesolve_cmds = []
+        platesolve_cmd = "(skipped: WCS already present in FITS header)"
+    else:
+        platesolve_cmds = _build_platesolve_cmds_for_color_calibrate(
+            resolved_fl, px_size, resolved_coords, platesolve_options
+        )
+        platesolve_cmd = platesolve_cmds[-1]  # for diagnostics
 
     if method == "spcc":
         cal_cmd = _build_spcc_cmd(spcc_options, limitmag, bgtol_lower, bgtol_upper)
@@ -536,13 +552,34 @@ def color_calibrate(
     try:
         result = run_siril_script(commands, working_dir=working_dir, timeout=180)
     except SirilError as exc:
-        stdout_lower = exc.result.stdout.lower() + exc.result.stderr.lower()
-        if "plate" in stdout_lower or "wcs" in stdout_lower or "astrometry" in stdout_lower:
+        out = exc.result.stdout or ""
+        err = exc.result.stderr or ""
+        text = (out + err).lower()
+
+        network_markers = (
+            "libcurl error",
+            "unable to retrieve the remote catalogue",
+            "cannot create catalogue file",
+            "catalogue server is unavailable",
+        )
+        if any(m in text for m in network_markers):
+            raise RuntimeError(
+                "ENVIRONMENT ERROR (network) — do NOT retry color_calibrate or plate_solve "
+                "with different parameters. Siril could not download the star catalogue "
+                "from the online server. Focal length, pixel size and coordinates are correct. "
+                "Stop and tell the human to check the internet connection or change the "
+                "catalogue server in Siril preferences, then retry.\n"
+                f"platesolve_cmd={platesolve_cmd!r}\n"
+                f"stdout={out[-2000:]!r}\n"
+                f"stderr={err[-500:]!r}"
+            ) from exc
+
+        if "plate" in text or "wcs" in text or "astrometry" in text:
             raise RuntimeError(
                 f"Plate solving failed — cannot color calibrate.\n"
                 f"platesolve_cmd={platesolve_cmd!r}\n"
-                f"stdout={exc.result.stdout[-600:]!r}\n"
-                f"stderr={exc.result.stderr[-400:]!r}\n"
+                f"stdout={out[-2000:]!r}\n"
+                f"stderr={err[-500:]!r}\n"
                 "Retry with adjusted platesolve_options (lower sigma, relax=True). "
                 "If acquisition_meta.target_coords is null, call resolve_target "
                 "to populate a position hint, or correct "
