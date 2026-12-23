@@ -38,6 +38,7 @@ import logging
 import os
 import shutil
 import sys
+import time
 import traceback
 from datetime import datetime
 from pathlib import Path
@@ -614,9 +615,9 @@ def _append_chat_once(chat_messages: list[dict], role: str, content: str) -> Non
     text = (content or "").strip()
     if not text:
         return
-    if chat_messages:
-        last = chat_messages[-1]
-        if last.get("role") == role and last.get("content") == text:
+    for m in reversed(chat_messages[-8:]):
+        if (m.get("role") == role and not m.get("metadata")
+                and (m.get("content") or "").strip() == text):
             return
     chat_messages.append({"role": role, "content": text})
 
@@ -646,10 +647,127 @@ def _proposal_rationale_summary(proposal: list[dict]) -> str:
         lines.append(heading)
     return "\n".join(lines) if len(lines) > 1 else ""
 
+# ── Conversazione: blocchi "lavoro" stile Claude Code / Codex ────────────────
+
+_TOOL_LABELS: dict[str, str] = {
+    "remove_gradient": "Rimozione gradiente",
+    "color_calibrate": "Calibrazione colore",
+    "remove_green_noise": "Rimozione rumore verde",
+    "noise_reduction": "Riduzione rumore",
+    "deconvolution": "Deconvoluzione",
+    "stretch_image": "Stretch",
+    "star_removal": "Rimozione stelle",
+    "curves_adjust": "Curve",
+    "local_contrast_enhance": "Contrasto locale",
+    "saturation_adjust": "Saturazione",
+    "star_restoration": "Ripristino stelle",
+    "create_mask": "Creazione maschera",
+    "reduce_stars": "Riduzione stelle",
+    "multiscale_process": "Sharpening multiscala",
+    "export_final": "Export finale",
+    "present_images": "Presentazione immagini",
+    "present_for_review": "Presentazione candidati",
+    "advance_phase": "Avanzamento fase",
+    "resolve_target": "Risoluzione target",
+    "build_masters": "Creazione master",
+    "analyze_frames": "Analisi frame",
+    "analyze_image": "Analisi immagine",
+    "analyze_star_population": "Analisi stelle",
+    "plate_solve": "Plate solving",
+    "compare_images": "Confronto immagini",
+    "commit_variant": "Commit variante",
+    "rewind_phase": "Ritorno a fase precedente",
+}
+
+
+def _ts() -> str:
+    return datetime.now().strftime("%H:%M:%S")
+
+
+def _fmt_dur(seconds: float) -> str:
+    if seconds < 1:
+        return "<1 s"
+    m, s = divmod(int(round(seconds)), 60)
+    return f"{m} min {s} s" if m else f"{s} s"
+
+
+def _tool_label(name: str) -> str:
+    return _TOOL_LABELS.get(name, name)
+
+
+def _tool_failed(msg: ToolMessage) -> bool:
+    """Errore 'hard' (status=error) o 'soft' (JSON con status/error)."""
+    if getattr(msg, "status", "success") == "error":
+        return True
+    try:
+        data = json.loads(text_content(msg.content))
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return False
+    return isinstance(data, dict) and (
+        data.get("status") == "error" or bool(data.get("error"))
+    )
+
+
+class WorkTracker:
+    """Raggruppa le tool call consecutive in un unico messaggio comprimibile."""
+
+    def __init__(self, chat_messages: list[dict]):
+        self.chat = chat_messages
+        self.msg: dict | None = None
+        self.t0 = 0.0
+        self.steps: list[tuple[str, bool, float]] = []
+        self.pending: dict[str, tuple[str, float]] = {}
+
+    def _open(self) -> None:
+        self.t0 = time.monotonic()
+        self.steps, self.pending = [], {}
+        self.msg = {
+            "role": "assistant",
+            "content": "⏳ …",
+            "metadata": {"title": f"{datetime.now():%H:%M} · Al lavoro…",
+                         "status": "pending"},
+        }
+        self.chat.append(self.msg)
+
+    def tool_started(self, tc: dict) -> None:
+        if self.msg is None:
+            self._open()
+        key = tc.get("id") or f"{tc.get('name', '?')}-{len(self.pending)}"
+        self.pending[key] = (tc.get("name", "?"), time.monotonic())
+        self._render()
+
+    def tool_done(self, msg: ToolMessage) -> None:
+        if self.msg is None:          # es. ToolMessage arrivato dopo una ripresa
+            self._open()
+        key = getattr(msg, "tool_call_id", None)
+        name, t = self.pending.pop(key, (msg.name or "?", time.monotonic()))
+        self.steps.append((name, not _tool_failed(msg), time.monotonic() - t))
+        self._render()
+
+    def _render(self, closing: bool = False) -> None:
+        lines = [f"{'✅' if ok else '❌'} {_tool_label(n)} ({_fmt_dur(d)})"
+                 for n, ok, d in self.steps]
+        icon = "⏸" if closing else "⏳"
+        lines += [f"{icon} {_tool_label(n)}…" for n, _ in self.pending.values()]
+        self.msg["content"] = "\n".join(lines) or "⏳ …"
+
+    def close(self) -> None:
+        if self.msg is None:
+            return
+        self._render(closing=True)
+        elapsed = time.monotonic() - self.t0
+        n = len(self.steps)
+        errs = sum(1 for _, ok, _ in self.steps if not ok)
+        title = (f"{datetime.now():%H:%M} · Ha lavorato per {_fmt_dur(elapsed)}"
+                 f" — {n} azion{'e' if n == 1 else 'i'}")
+        if errs:
+            title += f" ({errs} con errore)"
+        self.msg["metadata"] = {"title": title, "status": "done"}
+        self.msg = None
+
+
 
 # ── Stream chunk parsing (sync, defensive) ───────────────────────────────────
-
-
 def _parse_stream_chunks(
     chunk: dict,
     chat_messages: list[dict],
@@ -661,12 +779,13 @@ def _parse_stream_chunks(
     working_dir: str,
     is_linear: bool,
     in_review: bool = False,
+    tracker: "WorkTracker | None" = None,
 ) -> tuple[dict | None, bool]:
     """
     Parse a single stream chunk (stream_mode="updates") and update the UI lists.
 
     Returns (interrupt_payload_or_None, updated_in_review).
-    Routes agent text to chat during HITL, activity log during autonomous.
+    Agent text always goes to chat; technical detail goes to the activity log
 
     The variant_pool and proposal lists are mutated in place from any state
     updates carried in this chunk. That gives the UI a live view of the
@@ -724,31 +843,31 @@ def _parse_stream_chunks(
         messages = update.get("messages", [])
         for msg in messages:
             if isinstance(msg, AIMessage):
-                if msg.tool_calls:
-                    for tc in msg.tool_calls:
-                        args_str = json.dumps(tc.get("args", {}), indent=2, default=str)
-                        activity_log.append({
-                            "role": "assistant",
-                            "content": f"**{tc['name']}**",
-                            "metadata": {"title": f"Tool Call: {tc['name']}", "log": args_str},
-                        })
-                agent_text = text_content(msg.content)
-                if agent_text.strip():
-                    if in_review:
-                        # During HITL, assistant text is part of the
-                        # collaboration. Show it even when the same message
-                        # also contains tool calls; otherwise the UI feels
-                        # like a silent command queue.
-                        _append_chat_once(chat_messages, "assistant", agent_text)
-                    else:
-                        # Autonomous: agent text goes to ACTIVITY LOG
-                        activity_log.append({
-                            "role": "assistant",
-                            "content": agent_text[:200] + "..." if len(agent_text) > 200 else agent_text,
-                            "metadata": {"title": "Agent reasoning"},
-                        })
+                agent_text = text_content(msg.content).strip()
+                if agent_text:
+                    if tracker:
+                        tracker.close()
+                    _append_chat_once(chat_messages, "assistant", agent_text)
+                for tc in msg.tool_calls or []:
+                    if tracker:
+                        tracker.tool_started(tc)
+                    args_str = json.dumps(tc.get("args", {}), indent=2, default=str)
+                    activity_log.append({
+                        "role": "assistant",
+                        "content": f"**{tc['name']}**",
+                        "metadata": {"title": f"{_ts()} · Tool call: {tc['name']}", "log": args_str},
+                    })
+                usage = getattr(msg, "usage_metadata", None)
+                if usage:
+                    activity_log.append({
+                        "role": "assistant",
+                        "content": f"in {usage.get('input_tokens')} · out {usage.get('output_tokens')} · tot {usage.get('total_tokens')}",
+                        "metadata": {"title": f"{_ts()} · LLM usage"},
+                    })
 
             elif isinstance(msg, ToolMessage):
+                if tracker:
+                    tracker.tool_done(msg)
                 result_text = text_content(msg.content)
 
                 if msg.name == "present_images":
@@ -768,6 +887,8 @@ def _parse_stream_chunks(
                                 if Path(path).exists():
                                     gallery_images.append((path, label))
                             if description:
+                                if tracker:
+                                    tracker.close()
                                 chat_messages.append({
                                     "role": "assistant",
                                     "content": f"**{title}**\n\n{description}" if title else description,
@@ -784,6 +905,8 @@ def _parse_stream_chunks(
                         result = json.loads(result_text)
                         files = result.get("exported_files", [])
                         if files:
+                            if tracker:
+                                tracker.close()
                             if result.get("tentative"):
                                 lines = ["**Export staged for final review:**", ""]
                             else:
@@ -805,21 +928,31 @@ def _parse_stream_chunks(
                 display_text = result_text[:5000] + "..." if len(result_text) > 5000 else result_text
                 activity_log.append({
                     "role": "assistant",
-                    "content": f"**{msg.name}** result",
-                    "metadata": {"title": f"Result: {msg.name}", "log": display_text},
+                    "content": f"{'❌ ' if _tool_failed(msg) else ''}**{msg.name}** result",
+                    "metadata": {"title": f"{_ts()} · Result: {msg.name}", "log": display_text},
                 })
 
             elif isinstance(msg, HumanMessage):
-                # Don't echo HITL prompts, nudges, or auto-approval messages
                 kwargs = msg.additional_kwargs or {}
-                if kwargs.get("is_hitl_prompt") or kwargs.get("is_nudge"):
-                    pass
-                elif text_content(msg.content).startswith("Approved"):
-                    pass
-                # else: could show human messages during HITL conversation if needed
+                text = text_content(msg.content)
+                if kwargs.get("is_nudge"):
+                    kind = "Nudge"
+                elif kwargs.get("is_hitl_prompt"):
+                    kind = "Prompt HITL"
+                elif text.startswith(("HUMAN APPROVED", "Approved")):
+                    kind = "Approvazione registrata"
+                else:
+                    kind = "Messaggio di sistema"
+                activity_log.append({
+                    "role": "assistant",
+                    "content": f"**{kind}**",
+                    "metadata": {"title": f"{_ts()} · {kind}", "log": text[:3000]},
+                })
 
         new_phase = update.get("phase")
         if new_phase is not None:
+            if tracker:
+                tracker.close()
             phase_name = new_phase.value if isinstance(new_phase, ProcessingPhase) else str(new_phase)
             chat_messages.append({
                 "role": "assistant",
@@ -863,16 +996,20 @@ async def _stream_graph(
     # Snapshot gallery content before streaming so we can detect whether
     # present_images updated it during this round.
     gallery_before_stream = list(gallery_images)
-
-    async for chunk in graph.astream(stream_input, config=config, stream_mode="updates"):
-        result, in_review = _parse_stream_chunks(
-            chunk, chat_messages, activity_log, gallery_images, pool_gallery_images,
-            variant_pool, proposal,
-            working_dir, is_linear, in_review,
-        )
-        if result is not None:
-            interrupt_payload = result
-
+    tracker = WorkTracker(chat_messages)
+    try:
+        async for chunk in graph.astream(stream_input, config=config, stream_mode="updates"):
+            result, in_review = _parse_stream_chunks(
+                chunk, chat_messages, activity_log, gallery_images, pool_gallery_images,
+                variant_pool, proposal, working_dir, is_linear, in_review,
+                tracker=tracker,
+            )
+            if result is not None:
+                interrupt_payload = result
+            yield chat_messages, activity_log, gallery_images, pool_gallery_images, variant_pool, proposal
+    finally:
+        tracker.close()
+    if interrupt_payload is None:
         yield chat_messages, activity_log, gallery_images, pool_gallery_images, variant_pool, proposal
 
     # After stream ends, handle any interrupt payload for UI display
@@ -1409,7 +1546,7 @@ async def send_message(
 
     try:
         async for chat_msgs, act_log, gal_imgs, pool_gal_imgs, vpool, vprop in _stream_graph(
-            _GRAPH, config, Command(resume=review_ctl.feedback_resume_event(user_text)),
+            _GRAPH, config, stream_input,
             chat_messages, activity_log, gallery_images, pool_gallery_images, variant_pool, proposal,
             working_dir, is_linear,
         ):
@@ -2728,12 +2865,12 @@ def build_app() -> gr.Blocks:
                         chatbot = gr.Chatbot(
                             label="AstroAI",
                             value=[],
-                            height=460,
+                            height=620,
                             buttons=["copy", "copy_all"],
                         )
                         working_banner = gr.Markdown(
                             "🔄 **Agent is working** — i controlli sono bloccati mentre itera. "
-                            "L'attività dei tool è nell'Activity Log qui sotto.",
+                            "Riepilogo azioni in conversazione, dettagli tecnici nell'Activity Log",
                             visible=False,
                             elem_classes=["muphrid-working-banner"],
                         )
@@ -2752,10 +2889,10 @@ def build_app() -> gr.Blocks:
                                 submit_btn=True,
                                 scale=10,
                             )
-                        with gr.Accordion("📜 Activity Log", open=True):
+                        with gr.Accordion("📜 Activity Log", open=False):
                             activity = gr.Chatbot(
                                 show_label=False,
-                                height=240,
+                                height=360,
                                 buttons=[],
                             )
 
