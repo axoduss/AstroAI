@@ -253,9 +253,12 @@ def _get_model_defaults(model: str, provider: str = "") -> dict:
     """
     if model in _MODEL_DEFAULTS:
         return _MODEL_DEFAULTS[model]
-    for key, defaults in _MODEL_DEFAULTS.items():
-        if key in model or model in key:
-            return defaults
+    if model:
+        for key, defaults in _MODEL_DEFAULTS.items():
+            if provider and defaults["provider"] != provider:
+                continue   # la corrispondenza parziale vale solo per lo stesso provider
+            if key in model or model in key:
+                return defaults
     if provider == "ollama":
         return {"provider": "ollama", "temperature": None, "thinking": False, "thinking_budget": 0}
     raise ConfigError(
@@ -576,6 +579,7 @@ def _check_ollama(settings: Settings) -> None:
     Only called when the selected provider is ollama — a missing Ollama must
     not block startup for cloud providers.
     """
+    host = get_ollama_host()
     installed = {m["name"] for m in list_ollama_models()}
     model = settings.llm_model
     base = model.split(":")[0]

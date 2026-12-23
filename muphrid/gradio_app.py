@@ -336,12 +336,8 @@ def _make_thread_id(target: str) -> str:
 
 
 # ── Async resource lifecycle ─────────────────────────────────────────────────
-
 _GRAPH = None
-
-
 _DEPENDENCY_ERROR: str | None = None
-
 
 async def _init_async_resources():
     """Build the LangGraph with AsyncSqliteSaver. Called once on app.load()."""
@@ -1190,6 +1186,12 @@ async def start_session(
         })
         yield chat_messages, activity_log, gallery_images, pool_gallery_images, variant_pool, proposal, state
         return
+    
+    err = _llm_preflight()
+    if err:
+        chat_messages.append({"role": "assistant", "content": err})
+        yield chat_messages, activity_log, gallery_images, pool_gallery_images, variant_pool, proposal, state
+        return
 
     # Parse remove_stars dropdown value
     if remove_stars == "yes":
@@ -1663,6 +1665,12 @@ async def resume_session(
         chat_messages.append({"role": "assistant", "content": "Please enter a thread ID to resume."})
         yield chat_messages, activity_log, gallery_images, pool_gallery_images, variant_pool, proposal, state
         return
+    
+    err = _llm_preflight()
+    if err:
+        chat_messages.append({"role": "assistant", "content": err})
+        yield chat_messages, activity_log, gallery_images, pool_gallery_images, variant_pool, proposal, state
+        return
 
     # Clear UI state from any prior session in this Gradio process before
     # streaming the resumed thread. The chat / activity log / gallery /
@@ -1862,6 +1870,12 @@ async def _check_resume_diffs(
         chat_messages.append({"role": "assistant", "content": "Please enter a thread ID to resume."})
         yield chat_messages, activity_log, gallery_images, pool_gallery_images, variant_pool, proposal, state, confirm_hidden
         return
+        
+    err = _llm_preflight()
+    if err:
+        chat_messages.append({"role": "assistant", "content": err})
+        yield chat_messages, activity_log, gallery_images, pool_gallery_images, variant_pool, proposal, state
+        return
 
     # Look up the original session's settings
     working_dir = _lookup_session_dir(resume_id)
@@ -1899,6 +1913,78 @@ async def _check_resume_diffs(
 # ── Settings helpers ─────────────────────────────────────────────────────────
 
 
+# ── Catalogo modelli: Ollama locale (priorità) + cloud ────────────────────────
+
+_API_KEY_ENV = {
+    "together": "TOGETHER_API_KEY",
+    "anthropic": "ANTHROPIC_API_KEY",
+    "openai": "OPENAI_API_KEY",
+}
+_OLLAMA_INSTALLED: set[str] = set()   # aggiornato a ogni rilevamento
+
+
+def _cloud_models() -> list[tuple[str, str]]:
+    """(nome, provider) dei modelli cloud, letti da _MODEL_DEFAULTS."""
+    from muphrid.config import _MODEL_DEFAULTS
+    return [(n, d["provider"]) for n, d in _MODEL_DEFAULTS.items() if d["provider"] != "ollama"]
+
+
+def _has_key(provider: str) -> bool:
+    env = _API_KEY_ENV.get(provider)
+    return bool(env and os.environ.get(env, "").strip())
+
+
+def _build_model_choices() -> tuple[list[tuple[str, str]], list[str], str]:
+    """Ritorna (choices per il Dropdown, nomi Ollama installati, messaggio di stato)."""
+    global _OLLAMA_INSTALLED
+    from muphrid.config import list_ollama_models, OllamaUnavailable
+    try:
+        models = list_ollama_models()
+        ollama_msg = (f"🖥️ Ollama attivo — {len(models)} modelli locali." if models else
+                      "🖥️ Ollama attivo ma nessun modello installato (`ollama pull <modello>`).")
+    except OllamaUnavailable as exc:
+        models, ollama_msg = [], f"⚠️ {exc}"
+    except Exception as exc:
+        models, ollama_msg = [], f"⚠️ Errore nel rilevamento di Ollama: {exc}"
+    _OLLAMA_INSTALLED = {m["name"] for m in models}
+
+    # Prima i modelli locali...
+    choices = [(f"🖥️ {m['name']} — {m['size_gb']} GB · locale", m["name"]) for m in models]
+    # ...poi quelli cloud, con lo stato della chiave API
+    cloud = _cloud_models()
+    with_key = 0
+    for name, prov in cloud:
+        ok = _has_key(prov)
+        with_key += ok
+        choices.append((f"☁️ {name} · {prov} {'🔑' if ok else '🔒 chiave mancante'}", name))
+
+    status = f"{ollama_msg}  \n☁️ Cloud: {with_key}/{len(cloud)} modelli con chiave API configurata."
+    return choices, [m["name"] for m in models], status
+
+
+def _pick_default_model(ollama_names: list[str], preferred: str = "") -> str | None:
+    """Priorità: scelta esplicita valida → primo Ollama → primo cloud con chiave → primo cloud."""
+    cloud = _cloud_models()
+    if preferred and preferred in ollama_names + [n for n, _ in cloud]:
+        return preferred
+    if ollama_names:
+        return ollama_names[0]
+    for name, prov in cloud:
+        if _has_key(prov):
+            return name
+    return cloud[0][0] if cloud else None
+
+
+def _resolve_provider(model: str) -> str:
+    """Il provider si ricava SEMPRE dal modello selezionato."""
+    if model in _OLLAMA_INSTALLED:
+        return "ollama"
+    for name, prov in _cloud_models():
+        if name == model:
+            return prov
+    return "ollama"   # nome digitato a mano → trattato come modello locale
+
+
 def _strip_model_label(label: str) -> str:
     """Strip the size suffix from a dropdown entry ("name — 5.6 GB" -> "name").
 
@@ -1931,19 +2017,9 @@ def _apply_ui_settings(
     llm_model,
 ):
     """Apply all UI settings to os.environ. Called before start_session via .then() chaining."""
-    llm_model = _first(llm_model)
-    os.environ["LLM_MODEL"] = _strip_model_label(llm_model)
-    from muphrid.config import _get_model_defaults
-    # Keep the explicit provider if one is set (e.g. LLM_PROVIDER=ollama);
-    # otherwise derive it from the model (cloud models are in _MODEL_DEFAULTS,
-    # anything else is treated as a local Ollama model).
-    if not os.environ.get("LLM_PROVIDER", "").strip():
-        try:
-            os.environ["LLM_PROVIDER"] = _get_model_defaults(os.environ["LLM_MODEL"], "")["provider"]
-        except Exception:
-            os.environ["LLM_PROVIDER"] = "ollama"
-    else:
-        os.environ["LLM_PROVIDER"] = os.environ["LLM_PROVIDER"].strip().lower()
+    llm_model = _strip_model_label(_first(llm_model)) or ""
+    os.environ["LLM_MODEL"] = llm_model
+    os.environ["LLM_PROVIDER"] = _resolve_provider(llm_model) if llm_model else ""
     os.environ["RECURSION_LIMIT"] = str(int(recursion_limit))
     os.environ["MAX_TOOLS_PER_PHASE"] = str(int(max_tools_phase))
     os.environ["MAX_CONSECUTIVE_SAME_TOOL"] = str(int(max_consecutive))
@@ -1959,22 +2035,58 @@ def _apply_ui_settings(
 
 
 def _format_model_info(model_name: str) -> str:
-    """Display model settings; Ollama models get sensible dynamic defaults."""
-    model_name = _first(model_name)
+    model_name = _strip_model_label(_first(model_name)) or ""
+    if not model_name:
+        return ""
     from muphrid.config import _get_model_defaults, ConfigError
+    provider = _resolve_provider(model_name)
     try:
-        defaults = _get_model_defaults(model_name, os.environ.get("LLM_PROVIDER", ""))
+        defaults = _get_model_defaults(model_name, provider)
     except ConfigError:
-        return f"**{model_name}**: provider non configurato. I modelli cloud vanno aggiunti a `_MODEL_DEFAULTS` in `config.py`; i modelli Ollama funzionano con i default."
-    provider = defaults["provider"]
+        return f"**{model_name}**: provider non configurato in `_MODEL_DEFAULTS`."
     temp = defaults["temperature"]
-    temp_str = str(temp) if temp is not None else "fixed by model"
-    thinking = "enabled" if defaults["thinking"] else "disabled"
-    budget = defaults.get("thinking_budget", 0)
-    lines = [f"**{model_name}** — provider: {provider}, temperature: {temp_str}, thinking: {thinking}"]
-    if budget > 0:
-        lines.append(f"Thinking budget: {budget} tokens")
-    return " \n".join(lines)
+    lines = [f"**{model_name}** — provider: {provider}, "
+             f"temperature: {temp if temp is not None else 'fixed by model'}, "
+             f"thinking: {'enabled' if defaults['thinking'] else 'disabled'}"]
+    if defaults.get("thinking_budget", 0) > 0:
+        lines.append(f"Thinking budget: {defaults['thinking_budget']} tokens")
+    if provider == "ollama":
+        lines.append("🖥️ Esecuzione locale, nessuna chiave API richiesta.")
+    else:
+        env = _API_KEY_ENV.get(provider, "")
+        lines.append(f"✅ `{env}` configurata." if _has_key(provider)
+                     else f"❌ `{env}` mancante: aggiungila al `.env` e riavvia.")
+    return "  \n".join(lines)
+    
+    
+def _refresh_model_choices(current):
+    current = _strip_model_label(_first(current)) or ""
+    choices, ollama_names, status = _build_model_choices()
+    value = _pick_default_model(ollama_names, current)   # mantiene la scelta se è ancora valida
+    return gr.update(choices=choices, value=value), status, _format_model_info(value) if value else ""
+    
+    
+    
+def _llm_preflight() -> str | None:
+    model = os.environ.get("LLM_MODEL", "").strip()
+    provider = os.environ.get("LLM_PROVIDER", "").strip()
+    if not model:
+        return "**Nessun modello selezionato.** Scegline uno in **Impostazioni → Modello**."
+    if provider == "ollama":
+        from muphrid.config import list_ollama_models, OllamaUnavailable
+        try:
+            installed = {m["name"] for m in list_ollama_models()}
+        except OllamaUnavailable as exc:
+            return (f"**Ollama non disponibile:** {exc}  \n"
+                    "Avvialo, oppure scegli un modello ☁️ cloud (es. `claude-sonnet-4-6`) "
+                    "in **Impostazioni → Modello**.")
+        if model not in installed:
+            return f"**Il modello `{model}` non è installato in Ollama.** Esegui `ollama pull {model}`."
+        return None
+    env = _API_KEY_ENV.get(provider)
+    if env and not os.environ.get(env, "").strip():
+        return f"**Chiave `{env}` mancante** per `{model}`: aggiungila al `.env` e riavvia."
+    return None
 
 
 # ── Session settings snapshot & diff ──────────────────────────────────────────
@@ -2790,41 +2902,28 @@ def build_app() -> gr.Blocks:
                     # ── 2b. Modello ─────────────────────────────────────
                     with gr.Tab("Modello"):
                         with gr.Column(elem_classes=["mu-panel"]):
-                            def _ollama_choices() -> tuple[list[str], str]:
-                                """Query Ollama live; return (choices, status message)."""
-                                from muphrid.config import list_ollama_models, OllamaUnavailable
-                                try:
-                                    models = list_ollama_models()
-                                except OllamaUnavailable as exc:
-                                    return [], str(exc)
-                                if not models:
-                                    return [], "Ollama raggiungibile ma nessun modello installato (ollama pull <modello>)."
-                                choices = [f"{m['name']} — {m['size_gb']} GB" for m in models]
-                                return choices, f"{len(models)} modelli installati su Ollama."
-
-                            def _ollama_dropdown_choices():
-                                choices, msg = _ollama_choices()
-                                return gr.update(choices=choices, value=choices[0].split(" — ")[0] if choices else None), msg
-
-                            ollama_choices, ollama_status = _ollama_choices()
-                            initial_value = env_defaults["llm_model"]
-                            if not initial_value and ollama_choices:
-                                initial_value = ollama_choices[0].split(" — ")[0]
+                            model_choices, ollama_names, models_status = _build_model_choices()
+                            env_model = os.environ.get("LLM_MODEL", "").strip()
+                            # All'avvio il modello del .env vince solo se è un Ollama installato,
+                            # altrimenti si parte dal primo modello locale
+                            initial_value = _pick_default_model(
+                                ollama_names, env_model if env_model in ollama_names else ""
+                            )
 
                             with gr.Row(equal_height=True):
                                 llm_model = gr.Dropdown(
                                     label="LLM Model",
-                                    choices=ollama_choices if ollama_choices else [
-                                        "moonshotai/Kimi-K2.6", "deepseek-ai/DeepSeek-V3.1", "claude-sonnet-4-6",
-                                    ],
+                                    choices=model_choices,
                                     value=initial_value,
                                     allow_custom_value=True,
-                                    info="Modelli letti in tempo reale da Ollama. Se Ollama è spento appaiono solo i modelli cloud; premi 'Aggiorna modelli' dopo aver avviato Ollama. Puoi anche digitare un nome a mano.",
+                                    info=("🖥️ = Ollama locale (selezionato per primo se disponibile) · "
+                                          "☁️ = cloud (🔑 chiave presente, 🔒 chiave mancante). "
+                                          "Dopo aver avviato Ollama premi 'Aggiorna modelli'."),
                                     scale=4,
                                 )
                                 refresh_models = gr.Button("🔄 Aggiorna modelli", scale=1)
-                            model_status = gr.Markdown(ollama_status or "")
-                            model_info = gr.Markdown(_format_model_info(env_defaults["llm_model"]))
+                            model_status = gr.Markdown(models_status)
+                            model_info = gr.Markdown(_format_model_info(initial_value) if initial_value else "")
 
                     # ── 2c. Limiti e comportamento ──────────────────────
                     with gr.Tab("Limiti e comportamento"):
@@ -2959,16 +3058,14 @@ def build_app() -> gr.Blocks:
         autonomous_mode.change(fn=lambda v: set_autonomous(_first(v)), inputs=[autonomous_mode])
         vlm_present.change(fn=lambda v: set_vlm_autonomous(_first(v)), inputs=[vlm_present])
         vlm_retention.change(fn=lambda v: set_vlm_retention_max(int(_first(v))), inputs=[vlm_retention])
-        llm_model.change(
-            fn=_format_model_info,
-            inputs=[llm_model],
-            outputs=[model_info],
-        )
+
+
         refresh_models.click(
-            fn=_ollama_dropdown_choices,
-            inputs=[],
-            outputs=[llm_model, model_status],
+            fn=_refresh_model_choices,
+            inputs=[llm_model],
+            outputs=[llm_model, model_status, model_info],
         )
+        llm_model.change(fn=_format_model_info, inputs=[llm_model], outputs=[model_info])
 
         # Wire all HITL checkboxes — each calls set_hitl_tool_enabled on change
         from muphrid.graph.hitl import set_hitl_tool_enabled
