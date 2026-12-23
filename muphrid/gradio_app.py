@@ -2208,10 +2208,15 @@ def build_app() -> gr.Blocks:
     .mu-approve-btn { min-height: 46px; font-weight: 600; }
     /* ── Allineamento bottone Sfoglia ↔ textbox Dataset path ── */
     /* ── Badge etichetta Dataset path ── */
-    .mu-field-label {
+    .mu-field-label,
+    .mu-field-label > div {
         padding: 0 !important;
-        margin: 0 0 0.4rem !important;
+        margin: 0 !important;
         min-height: 0 !important;
+    }
+    .mu-dataset-block {
+        gap: 0.5rem !important;
+        padding: 0 var(--block-padding, 12px) !important;
     }
     .mu-badge {
         display: inline-block;
@@ -2250,8 +2255,8 @@ def build_app() -> gr.Blocks:
     /* ── Messaggio di stato: niente barra di scorrimento ── */
     .mu-browse-status {
         min-height: 0 !important;
-        margin: 0 0 0.4rem !important;
-        padding: 0 0.25rem !important;
+        margin: 0 !important;
+        padding: 0 !important;
     }
     .mu-browse-status,
     .mu-browse-status * {
@@ -2315,29 +2320,30 @@ def build_app() -> gr.Blocks:
                     with gr.Column(scale=3, min_width=280, elem_classes=["mu-panel"]):
                         gr.Markdown("### Sessione", elem_classes=["mu-title"])
 
-                        with gr.Accordion("▶ Nuova sessione", open=True):    
-                            gr.HTML(
-                                '<span class="mu-badge">Dataset path</span>',
-                                elem_classes=["mu-field-label"],
-                            )                            
-                            with gr.Row(equal_height=True, elem_classes=["mu-browse-row"]):
-                                dataset_path = gr.Textbox(
-                                    show_label=False,      # l'etichetta è il badge sopra
-                                    container=False,       # niente padding extra: stessa altezza del pulsante
-                                    placeholder="/path/to/dataset",
-                                    scale=1,
-                                    min_width=0,
-                                    lines=1,
-                                    max_lines=1,           # una riga: il percorso lungo scorre dentro il campo
-                                    elem_classes=["mu-dataset-input"],
+                        with gr.Accordion("▶ Nuova sessione", open=True):
+                            with gr.Column(min_width=0, elem_classes=["mu-dataset-block"]):
+                                gr.HTML(
+                                    '<span class="mu-badge">Dataset path</span>',
+                                    elem_classes=["mu-field-label"],
                                 )
-                                browse_btn = gr.Button(
-                                    "📂",
-                                    scale=0,
-                                    min_width=48,
-                                    elem_classes=["mu-browse-btn"],
-                                )
-                            browse_status = gr.Markdown("", elem_classes=["mu-browse-status"])
+                                with gr.Row(equal_height=True, elem_classes=["mu-browse-row"]):
+                                    dataset_path = gr.Textbox(
+                                        show_label=False,
+                                        container=False,
+                                        placeholder="/path/to/dataset",
+                                        scale=1,
+                                        min_width=0,
+                                        lines=1,
+                                        max_lines=1,
+                                        elem_classes=["mu-dataset-input"],
+                                    )
+                                    browse_btn = gr.Button(
+                                        "📂",
+                                        scale=0,
+                                        min_width=48,
+                                        elem_classes=["mu-browse-btn"],
+                                    )
+                                browse_status = gr.Markdown("", elem_classes=["mu-browse-status"])
                             target_name = gr.Textbox(
                                 label="Target (es. M42, NGC 7000)",
                             )
