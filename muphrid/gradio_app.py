@@ -2207,27 +2207,45 @@ def build_app() -> gr.Blocks:
     }
     .mu-approve-btn { min-height: 46px; font-weight: 600; }
     /* ── Allineamento bottone Sfoglia ↔ textbox Dataset path ──
-       Gradio 6 allinea i componenti di un Row in alto di default (il
-       wrapper del bottone e quello della textbox hanno baseline diverse).
-       Flex + stretch sul Row e min-height/margin coerenti sul bottone lo
-       fanno sedere alla stessa altezza visiva della textbox, centrato. */
     .mu-browse-row {
         display: flex !important;
-        align-items: center !important;
-        gap: 0.5rem;
-        margin-top: 0.35rem !important;
-        margin-bottom: 0.35rem !important;
+        flex-wrap: nowrap !important;
+        align-items: flex-end !important;
+        gap: 0.4rem !important;
     }
-    .mu-browse-row > div {
-        display: flex !important;
-        align-items: center !important;
+    .mu-browse-row > .mu-dataset-input {
+        flex: 1 1 auto !important;
+        min-width: 0 !important;
+    }
+    .mu-dataset-input textarea {
+        word-break: break-all;          /* a capo ordinato sui separatori del percorso */
     }
     .mu-browse-btn {
-        height: 42px;
-        min-height: 42px;
-        max-height: 42px;
+        flex: 0 0 48px !important;
+        width: 48px !important;
+        height: 42px !important;
+        min-height: 42px !important;
+        margin-bottom: var(--block-padding, 0.5rem) !important;
+        font-size: 1.2rem !important;
+        padding: 0 !important;
+    }
+
+    /* ── Messaggio di stato: niente barra di scorrimento ── */
+    .mu-browse-status {
+        min-height: 0 !important;
+        margin: 0 0 0.4rem !important;
+        padding: 0 0.25rem !important;
+    }
+    .mu-browse-status,
+    .mu-browse-status * {
+        overflow: visible !important;
+        white-space: normal !important;
+        word-break: break-all !important;
+    }
+    .mu-browse-status p {
         margin: 0 !important;
-        white-space: nowrap;
+        font-size: 0.8rem;
+        opacity: 0.8;
     }
     """
 
@@ -2280,18 +2298,25 @@ def build_app() -> gr.Blocks:
                     with gr.Column(scale=3, min_width=280, elem_classes=["mu-panel"]):
                         gr.Markdown("### Sessione", elem_classes=["mu-title"])
 
-                        with gr.Accordion("▶ Nuova sessione", open=True):
-                            dataset_path = gr.Textbox(
-                                label="Dataset path",
-                                placeholder="/path/to/dataset",
-                            )
-                            with gr.Row(equal_height=True, elem_classes=["mu-browse-row"]):
+                        with gr.Accordion("▶ Nuova sessione", open=True):                                
+                            with gr.Row(equal_height=False, elem_classes=["mu-browse-row"]):
+                                dataset_path = gr.Textbox(
+                                    label="Dataset path",
+                                    placeholder="/path/to/dataset",
+                                    scale=1,
+                                    min_width=0,
+                                    lines=1,
+                                    max_lines=3,
+                                    elem_classes=["mu-dataset-input"],
+                                )
                                 browse_btn = gr.Button(
                                     "📂",
                                     scale=0,
+                                    min_width=48,
+                                    size="sm",
                                     elem_classes=["mu-browse-btn"],
                                 )
-                                browse_status = gr.Markdown("")
+                            browse_status = gr.Markdown("", elem_classes=["mu-browse-status"])
                             target_name = gr.Textbox(
                                 label="Target (es. M42, NGC 7000)",
                             )
@@ -2326,7 +2351,7 @@ def build_app() -> gr.Blocks:
                                     "Confirm Resume", variant="stop", visible=False,
                                 )
 
-                        with gr.Accordion("🔧 Attrezzatura (override metadati)", open=False):
+                        with gr.Accordion("🔧 Attrezzatura", open=False):
                             gr.Markdown(
                                 "*Lascia vuoto per rilevare automaticamente da FITS/EXIF.*"
                             )
