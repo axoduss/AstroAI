@@ -1986,7 +1986,30 @@ def _variant_snapshot_core(state: AstroState) -> dict[str, Any]:
         return {**effects_update, "variant_pool": new_pool}
     return effects_update
 
-
+def _repair_tool_message_names(messages: list) -> list[ToolMessage]:
+    """Copie corrette dei ToolMessage senza `name`, ricavato dalla tool_call."""
+    id_to_name: dict[str, str] = {}
+    fixes: list[ToolMessage] = []
+    for m in messages:
+        if isinstance(m, AIMessage) and m.tool_calls:
+            for tc in m.tool_calls:
+                if tc.get("id"):
+                    id_to_name[tc["id"]] = tc["name"]
+        elif isinstance(m, ToolMessage) and not getattr(m, "name", None):
+            name = id_to_name.get(m.tool_call_id)
+            if name and m.id:
+                fixes.append(m.model_copy(update={"name": name}))
+            elif name:
+                logger.warning(
+                    f"ToolMessage senza id per tool_call_id={m.tool_call_id}: "
+                    "impossibile sostituirlo nello stato"
+                )
+    if fixes:
+        logger.info(
+            f"_repair_tool_message_names: completato `name` su {len(fixes)} "
+            f"ToolMessage ({sorted({f.name for f in fixes})})"
+        )
+    return fixes
 
 def variant_snapshot(state: AstroState) -> dict[str, Any]:
     """Ripara i `name` mancanti dei ToolMessage, poi esegue lo snapshot."""
