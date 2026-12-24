@@ -1825,11 +1825,11 @@ def _list_previous_sessions(db_path: str = "checkpoints.db") -> list:
     return [(t, t) for t in threads]
 
 
-def _session_status_text(sessions: list) -> str:
-    """One-line status under the dropdown, in plain words."""
-    if not sessions:
-        return "Nessuna sessione trovata."
-    return f"{len(sessions)} sessione/i trovata/e nel DB checkpoints."
+def _session_status_text(choices) -> str:
+    n = len(choices or [])
+    if n == 0:
+        return "Nessuna sessione trovata nel DB checkpoints."
+    return f"{n} session{'e trovata' if n == 1 else 'i trovate'} nel DB checkpoints."
 
 
 def _on_session_selected(v):
@@ -2644,6 +2644,7 @@ def build_app() -> gr.Blocks:
         font-size: 0.8rem;
         opacity: 0.8;
     }
+    .mu-dataset-input input { text-overflow: ellipsis; padding-right: 28px !important; }
     """
 
     # NOTE on css placement: in Gradio 6.0+, `css` was moved from
@@ -2750,27 +2751,38 @@ def build_app() -> gr.Blocks:
                             start_btn = gr.Button("🚀 Avvia elaborazione", variant="primary")
 
                         with gr.Accordion("⟲ Riprendi sessione", open=False):
+                            _sessions_initial = _list_previous_sessions()
+
+                            with gr.Column(min_width=0, elem_classes=["mu-dataset-block"]):
+                                gr.HTML('<span class="mu-badge">Sessioni precedenti</span>',
+                                        elem_classes=["mu-field-label"])
+                                with gr.Row(equal_height=True, elem_classes=["mu-browse-row"]):
+                                    sessions_dd = gr.Dropdown(
+                                        show_label=False, container=False,
+                                        choices=_sessions_initial, value=None,
+                                        interactive=True, filterable=True,
+                                        scale=1, min_width=0,
+                                        elem_classes=["mu-dataset-input"],
+                                    )
+                                    sessions_refresh_btn = gr.Button(
+                                        "↻", scale=0, min_width=48,
+                                        elem_classes=["mu-browse-btn"],
+                                    )
+                                sessions_status_md = gr.Markdown(
+                                    _session_status_text(_sessions_initial),
+                                    elem_classes=["mu-browse-status"],
+                                )
+
                             resume_id = gr.Textbox(
                                 label="Thread ID (es. run-m42-...)",
+                                lines=1, max_lines=1,
                             )
-                            with gr.Row():
-                                _sessions_initial = _list_previous_sessions()
-                                sessions_dd = gr.Dropdown(
-                                    label="Sessioni precedenti",
-                                    choices=_sessions_initial,
-                                    value=None,
-                                    interactive=True,
-                                    info="Seleziona un thread per precompilare il campo Thread ID.",
-                                )
-                                sessions_refresh_btn = gr.Button("↻ Aggiorna")
-                            sessions_status_md = gr.Markdown(
-                                _session_status_text(_sessions_initial)
-                            )
-                            with gr.Row():
-                                resume_btn = gr.Button("Resume")
-                                confirm_resume_btn = gr.Button(
-                                    "Confirm Resume", variant="stop", visible=False,
-                                )
+
+                            with gr.Row(equal_height=True):
+                                resume_btn = gr.Button("Resume", variant="secondary",
+                                                       scale=1, min_width=0)
+                                confirm_resume_btn = gr.Button("⚠️ Conferma ripresa", variant="stop",
+                                                               visible=False, scale=1, min_width=0)
 
                         with gr.Accordion("🔧 Attrezzatura", open=False):
                             gr.Markdown(
