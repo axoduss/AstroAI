@@ -3397,6 +3397,7 @@ def main():
     """
     component_css = getattr(app, "_muphrid_css", "") or ""
     app.launch(
+        inbrowser=True, # open the app page in the system default browser once the server is ready
         theme=gr.themes.Soft(primary_hue="blue"),
         allowed_paths=["/"], # datasets can be anywhere on disk
         css=layout_css + "\n" + component_css,
