@@ -3510,11 +3510,22 @@ def main():
         .contain { max-width: 100% !important; }
     """
     component_css = getattr(app, "_muphrid_css", "") or ""
+    # Forza il tema scuro indipendentemente dal tema di sistema
+    force_dark_js = """
+    () => {
+        const url = new URL(window.location);
+        if (url.searchParams.get('__theme') !== 'dark') {
+            url.searchParams.set('__theme', 'dark');
+            window.location.replace(url.href);
+        }
+    }
+    """
     app.launch(
         inbrowser=True, # open the app page in the system default browser once the server is ready
         theme=gr.themes.Soft(primary_hue="blue"),
         allowed_paths=["/"], # datasets can be anywhere on disk
         css=layout_css + "\n" + component_css,
+        js=force_dark_js,
     )
 
 
