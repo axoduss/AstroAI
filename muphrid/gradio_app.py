@@ -1789,6 +1789,44 @@ async def approve_selected_variant_action(
         yield result
 
 
+
+def stop_session(chat_messages: list[dict], state: dict):
+    """Interrompe lo stream in corso. Gli eventi vengono annullati via `cancels`;
+    qui si sistema solo la UI e si prepara la ripresa."""
+    if chat_messages is None:
+        chat_messages = []
+    state = state or {}
+    thread_id = state.get("thread_id") or ""
+
+    # Chiude l'eventuale blocco "Al lavoro…" rimasto in stato pending
+    for m in chat_messages:
+        md = m.get("metadata") if isinstance(m, dict) else None
+        if isinstance(md, dict) and md.get("status") == "pending":
+            md["status"] = "done"
+            md["title"] = f"{datetime.now():%H:%M} · Interrotto dall'utente"
+
+    if thread_id:
+        text = (
+            f"⏹ **Elaborazione interrotta.**\n\n"
+            f"Per riprendere apri **⟲ Riprendi sessione**: il Thread ID "
+            f"`{thread_id}` è già precompilato, premi **Resume**."
+        )
+    else:
+        text = "⏹ **Elaborazione interrotta** prima che la sessione fosse creata."
+    chat_messages.append({"role": "assistant", "content": text})
+
+    sessions = _list_previous_sessions()
+    known = [s[0] for s in sessions]
+    dd_value = thread_id if thread_id in known else None
+    return (
+        chat_messages,
+        False,                                   # is_streaming_state -> sblocca la UI
+        thread_id if dd_value else "",           # resume_id
+        gr.update(choices=sessions, value=dd_value),
+        _session_status_text(sessions),
+    )
+
+
 # ── Sessioni precedenti (elenco thread da checkpoints.db) ────────────────────
 
 
@@ -2749,6 +2787,7 @@ def build_app() -> gr.Blocks:
                                 value="none",
                             )
                             start_btn = gr.Button("🚀 Avvia elaborazione", variant="primary")
+                            stop_btn = gr.Button("⏹ Stop elaborazione", variant="stop", visible=False)
 
                         with gr.Accordion("⟲ Riprendi sessione", open=False):
                             _sessions_initial = _list_previous_sessions()
@@ -3314,11 +3353,13 @@ def build_app() -> gr.Blocks:
         # flip the flag True on entry and False on exit via .then() chains.
         is_streaming_state.change(
             fn=lambda streaming: (
-                gr.update(visible=bool(streaming)),
-                gr.update(interactive=not bool(streaming)),
+                gr.update(visible=bool(streaming)),          # working_banner
+                gr.update(interactive=not bool(streaming)),  # msg_input
+                gr.update(visible=not bool(streaming)),      # start_btn
+                gr.update(visible=bool(streaming)),          # stop_btn
             ),
             inputs=[is_streaming_state],
-            outputs=[working_banner, msg_input],
+            outputs=[working_banner, msg_input, start_btn, stop_btn],
         )
         proposal_state.change(
             fn=update_approval_controls,
@@ -3345,7 +3386,7 @@ def build_app() -> gr.Blocks:
         _stream_end = lambda: False # noqa: E731
 
         # Start session: apply settings → flip streaming on → stream → flip off
-        start_btn.click(
+        start_settings = start_btn.click(
             fn=_apply_ui_settings,
             inputs=[
                 recursion_limit, max_tools_phase, max_consecutive, max_nudges,
@@ -3354,9 +3395,9 @@ def build_app() -> gr.Blocks:
                 cleanup_runs, prune_analysis,
                 llm_model,
             ],
-        ).then(
-            fn=_stream_start, inputs=None, outputs=[is_streaming_state],
-        ).then(
+        )
+        start_flag = start_settings.then(fn=_stream_start, inputs=None, outputs=[is_streaming_state])
+        start_run = start_flag.then(
             fn=start_session,
             inputs=[
                 dataset_path, target_name, bortle_input, sqm_input,
@@ -3365,52 +3406,30 @@ def build_app() -> gr.Blocks:
                 session_state,
             ],
             outputs=[chatbot, activity, gallery, pool_gallery, variant_pool_state, proposal_state, session_state],
-        ).then(
-            fn=_stream_end, inputs=None, outputs=[is_streaming_state],
         )
+        start_run.then(fn=_stream_end, inputs=None, outputs=[is_streaming_state])
 
         # User feedback during HITL: lock controls → run handler → unlock.
-        msg_input.submit(
-            fn=_stream_start, inputs=None, outputs=[is_streaming_state],
-        ).then(
+        send_flag = msg_input.submit(fn=_stream_start, inputs=None, outputs=[is_streaming_state])
+        send_run = send_flag.then(
             fn=send_message,
             inputs=[msg_input, chatbot, activity, gallery, pool_gallery, variant_pool_state, proposal_state, session_state],
             outputs=[chatbot, activity, gallery, pool_gallery, variant_pool_state, proposal_state, session_state, msg_input],
-        ).then(
-            fn=_stream_end, inputs=None, outputs=[is_streaming_state],
         )
+        send_run.then(fn=_stream_end, inputs=None, outputs=[is_streaming_state])
 
         # Bare Approve button is removed — approval is variant-specific via the
         # stable Proposal approval controls above. The proposal-local approval
         # note carries the rationale; chat remains feedback/questions only.
-        approve_candidate_btn.click(
-            fn=_stream_start, inputs=None, outputs=[is_streaming_state],
-        ).then(
+        approve_flag = approve_candidate_btn.click(fn=_stream_start, inputs=None, outputs=[is_streaming_state])
+        approve_run = approve_flag.then(
             fn=approve_selected_variant_action,
-            inputs=[
-                approval_candidate,
-                approval_note,
-                chatbot,
-                activity,
-                gallery,
-                pool_gallery,
-                variant_pool_state,
-                proposal_state,
-                session_state,
-            ],
-            outputs=[
-                chatbot,
-                activity,
-                gallery,
-                pool_gallery,
-                variant_pool_state,
-                proposal_state,
-                session_state,
-                approval_note,
-            ],
-        ).then(
-            fn=_stream_end, inputs=None, outputs=[is_streaming_state],
+            inputs=[approval_candidate, approval_note, chatbot, activity, gallery,
+                    pool_gallery, variant_pool_state, proposal_state, session_state],
+            outputs=[chatbot, activity, gallery, pool_gallery, variant_pool_state,
+                     proposal_state, session_state, approval_note],
         )
+        approve_run.then(fn=_stream_end, inputs=None, outputs=[is_streaming_state])
 
         # Resume: apply settings, check diffs, warn if changed
         _apply_inputs = [
@@ -3436,31 +3455,32 @@ def build_app() -> gr.Blocks:
         # Resume (with diff-check pre-flight): apply settings → check diffs.
         # The diff-check itself is fast and doesn't stream, so we don't lock
         # controls for it. The actual stream happens on confirm.
-        resume_btn.click(
-            fn=_apply_ui_settings,
-            inputs=_apply_inputs,
-        ).then(
+        resume_flag = resume_btn.click(fn=_apply_ui_settings, inputs=_apply_inputs).then(
             fn=_stream_start, inputs=None, outputs=[is_streaming_state],
-        ).then(
+        )
+        resume_run = resume_flag.then(
             fn=_check_resume_diffs,
             inputs=[resume_id, chatbot, activity, gallery, pool_gallery, variant_pool_state, proposal_state, session_state],
             outputs=[chatbot, activity, gallery, pool_gallery, variant_pool_state, proposal_state, session_state, confirm_resume_btn],
-        ).then(
-            fn=_stream_end, inputs=None, outputs=[is_streaming_state],
         )
+        resume_run.then(fn=_stream_end, inputs=None, outputs=[is_streaming_state])
 
         # Confirm Resume: lock controls → stream → unlock.
-        confirm_resume_btn.click(
-            fn=_apply_ui_settings,
-            inputs=_apply_inputs,
-        ).then(
+        confirm_flag = confirm_resume_btn.click(fn=_apply_ui_settings, inputs=_apply_inputs).then(
             fn=_stream_start, inputs=None, outputs=[is_streaming_state],
-        ).then(
+        )
+        confirm_run = confirm_flag.then(
             fn=resume_session,
             inputs=[resume_id, chatbot, activity, gallery, pool_gallery, variant_pool_state, proposal_state, session_state],
             outputs=[chatbot, activity, gallery, pool_gallery, variant_pool_state, proposal_state, session_state],
-        ).then(
-            fn=_stream_end, inputs=None, outputs=[is_streaming_state],
+        )
+        confirm_run.then(fn=_stream_end, inputs=None, outputs=[is_streaming_state])
+        
+        stop_btn.click(
+            fn=stop_session,
+            inputs=[chatbot, session_state],
+            outputs=[chatbot, is_streaming_state, resume_id, sessions_dd, sessions_status_md],
+            cancels=[start_run, send_run, approve_run, resume_run, confirm_run],
         )
 
         # Initialize async resources on app load
