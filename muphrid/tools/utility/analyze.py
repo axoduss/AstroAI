@@ -965,6 +965,7 @@ def analyze_image(
                     "results after siril_stack creates the integrated master light."
                 }),
                 tool_call_id=tool_call_id,
+                name=name,
             )],
         })
 
@@ -1325,6 +1326,7 @@ def analyze_image(
                         default=str,
                     ),
                     tool_call_id=tool_call_id,
+                    name=name,
                 )
             ],
         }

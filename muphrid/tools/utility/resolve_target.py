@@ -64,25 +64,19 @@ def resolve_target(
     tool_call_id: Annotated[str, InjectedToolCallId] = None,
     state: Annotated[AstroState, InjectedState] = None,
 ) -> Command:
-    """
-    Resolve the session target name to RA/DEC coordinates via SIMBAD.
+    session_name = ((state or {}).get("session") or {}).get("target_name")
+    query = (target_name or session_name or "").strip()
 
-    Reads the target name from session state (set at pipeline initialization),
-    or accepts an explicit override. Stores the resolved coordinates in metadata
-    for downstream plate solving tools (color_calibrate, plate_solve).
+    if not query:
+        return Command(update={"messages": [_tool_msg(tool_call_id, {
+            "status": "failed",
+            "error": "Nessun nome target disponibile (né argomento né session.target_name).",
+        })]})
 
-    SIMBAD accepts catalog names ('M42', 'NGC 1976', 'IC 434') and common names
-    ('Orion Nebula', 'Andromeda Galaxy'). Do NOT pass combined strings like
-    'M42 Orion Nebula' — use just 'M42' or just 'Orion Nebula'.
-
-    If resolution fails, the tool automatically retries with just the first word
-    of the name before returning a failure result.
-    """
-    session_name = state["session"]["target_name"]
-    query = target_name or session_name
     coords, resolved_via = _try_resolve(query)
     if coords is None:
-        failure_summary = {
+        # Nessuna scrittura su target_coords: non si cancellano coordinate già valide
+        return Command(update={"messages": [_tool_msg(tool_call_id, {
             "status": "failed",
             "target_name": query,
             "error": (
@@ -90,13 +84,7 @@ def resolve_target(
                 "Try a shorter catalog name ('M42', 'NGC 1976') or a common name "
                 "('Orion Nebula'). Avoid combined strings like 'M42 Orion Nebula'."
             ),
-        }
-        # Delta-only emit. dataset has a deep-merge reducer; nested deltas
-        # compose parallel-safely with other writers of acquisition_meta.
-        return Command(update={
-            "dataset": {"acquisition_meta": {"target_coords": None}},
-            "messages": [ToolMessage(content=json.dumps(failure_summary, indent=2, default=str), tool_call_id=tool_call_id)],
-        })
+        })]})
 
     summary = {
         "status": "resolved",
@@ -105,11 +93,22 @@ def resolve_target(
         "ra": coords["ra"],
         "dec": coords["dec"],
     }
+    if resolved_via != query:
+        summary["warning"] = (
+            f"Risolto solo tramite il primo token '{resolved_via}': "
+            "verifica che l'oggetto sia quello giusto."
+        )
     return Command(update={
-        "dataset": {
-            "acquisition_meta": {
-                "target_coords": {"ra": coords["ra"], "dec": coords["dec"]},
-            },
-        },
-        "messages": [ToolMessage(content=json.dumps(summary, indent=2, default=str), tool_call_id=tool_call_id)],
+        "dataset": {"acquisition_meta": {
+            "target_coords": {"ra": coords["ra"], "dec": coords["dec"]},
+        }},
+        "messages": [_tool_msg(tool_call_id, summary)],
     })
+
+
+def _tool_msg(tool_call_id: str, payload: dict) -> ToolMessage:
+    return ToolMessage(
+        content=json.dumps(payload, indent=2, default=str),
+        tool_call_id=tool_call_id,
+        name="resolve_target",
+    )

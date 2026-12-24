@@ -1166,6 +1166,35 @@ def _strip_empty_ai_messages(messages: list) -> list:
             f"sanitized)"
         )
     return out
+    
+    
+def _ensure_tool_message_identity(messages: list) -> list:
+    """Completa name/tool_call_id mancanti nei ToolMessage (solo sul payload)."""
+    id_to_name: dict[str, str] = {}
+    open_calls: list[str] = []
+    out = []
+    fixed = 0
+    for m in messages:
+        if isinstance(m, AIMessage) and m.tool_calls:
+            for tc in m.tool_calls:
+                if tc.get("id"):
+                    id_to_name[tc["id"]] = tc["name"]
+                    open_calls.append(tc["id"])
+            out.append(m)
+        elif isinstance(m, ToolMessage):
+            tc_id = m.tool_call_id or (open_calls[0] if len(open_calls) == 1 else None)
+            name = m.name or id_to_name.get(tc_id)
+            if tc_id in open_calls:
+                open_calls.remove(tc_id)
+            if name != m.name or tc_id != m.tool_call_id:
+                m = m.model_copy(update={"name": name, "tool_call_id": tc_id})
+                fixed += 1
+            out.append(m)
+        else:
+            out.append(m)
+    if fixed:
+        logger.warning(f"_ensure_tool_message_identity: completati {fixed} ToolMessage")
+    return out
 
 
 def make_agent_node(model_factory):
