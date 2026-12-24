@@ -1875,7 +1875,7 @@ def _resolve_variant_preview(
         return None
 
 
-def variant_snapshot(state: AstroState) -> dict[str, Any]:
+def _variant_snapshot_core(state: AstroState) -> dict[str, Any]:
     """
     Detect HITL-mapped tool executions in the latest action result and
     snapshot them into state.variant_pool.
@@ -1986,6 +1986,23 @@ def variant_snapshot(state: AstroState) -> dict[str, Any]:
         return {**effects_update, "variant_pool": new_pool}
     return effects_update
 
+
+
+def variant_snapshot(state: AstroState) -> dict[str, Any]:
+    """Ripara i `name` mancanti dei ToolMessage, poi esegue lo snapshot."""
+    messages = state.get("messages", []) or []
+    fixes = _repair_tool_message_names(messages)
+
+    if fixes:
+        by_id = {f.id: f for f in fixes}
+        patched = [by_id.get(getattr(m, "id", None), m) for m in messages]
+        state = {**state, "messages": patched}  # lo snapshot vede già i nomi corretti
+
+    update = _variant_snapshot_core(state) or {}
+
+    if fixes:
+        update = {**update, "messages": fixes + list(update.get("messages", []))}
+    return update
 
 # ── variant promotion ────────────────────────────────────────────────────────
 
