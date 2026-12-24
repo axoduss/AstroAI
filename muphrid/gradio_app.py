@@ -1789,6 +1789,63 @@ async def approve_selected_variant_action(
         yield result
 
 
+# ── Sessioni precedenti (elenco thread da checkpoints.db) ────────────────────
+
+
+def _list_previous_sessions(db_path: str = "checkpoints.db") -> list:
+    """
+    Read thread_ids from the LangGraph checkpoints table, most recent first.
+
+    Direct read-only sqlite3 access, fully synchronous and self-contained:
+    any problem (DB missing, empty, no checkpoints table, corrupted file)
+    returns an empty list — never raises, never crashes the app.
+    """
+    import sqlite3
+    from pathlib import Path
+
+    p = Path(db_path)
+    if not p.exists():
+        logger.info("Sessioni precedenti: DB checkpoints non trovato (%s)", db_path)
+        return []
+    try:
+        conn = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+        try:
+            rows = conn.execute(
+                "SELECT thread_id, MAX(rowid) AS last_row "
+                "FROM checkpoints GROUP BY thread_id "
+                "ORDER BY last_row DESC"
+            ).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.DatabaseError as e:
+        logger.error("Sessioni precedenti: DB non leggibile (%s): %s", db_path, e)
+        return []
+    threads = [r[0] for r in rows if r[0]]
+    logger.info("Sessioni precedenti: %d thread trovati", len(threads))
+    return [(t, t) for t in threads]
+
+
+def _session_status_text(sessions: list) -> str:
+    """One-line status under the dropdown, in plain words."""
+    if not sessions:
+        return "Nessuna sessione trovata."
+    return f"{len(sessions)} sessione/i trovata/e nel DB checkpoints."
+
+
+def _on_session_selected(v):
+    """Precompile the Thread ID textbox when a previous session is picked."""
+    return _first(v) or ""
+
+
+def _refresh_sessions():
+    """Reload the sessions list: returns (dropdown_update, status_text)."""
+    sessions = _list_previous_sessions()
+    return (
+        gr.update(choices=sessions, value=None),
+        _session_status_text(sessions),
+    )
+
+
 async def resume_session(
     resume_id: str,
     chat_messages: list[dict],
@@ -2697,6 +2754,19 @@ def build_app() -> gr.Blocks:
                                 label="Thread ID (es. run-m42-...)",
                             )
                             with gr.Row():
+                                _sessions_initial = _list_previous_sessions()
+                                sessions_dd = gr.Dropdown(
+                                    label="Sessioni precedenti",
+                                    choices=_sessions_initial,
+                                    value=None,
+                                    interactive=True,
+                                    info="Seleziona un thread per precompilare il campo Thread ID.",
+                                )
+                                sessions_refresh_btn = gr.Button("↻ Aggiorna")
+                            sessions_status_md = gr.Markdown(
+                                _session_status_text(_sessions_initial)
+                            )
+                            with gr.Row():
                                 resume_btn = gr.Button("Resume")
                                 confirm_resume_btn = gr.Button(
                                     "Confirm Resume", variant="stop", visible=False,
@@ -3338,6 +3408,18 @@ def build_app() -> gr.Blocks:
             cleanup_runs, prune_analysis,
             llm_model,
         ]
+
+        # Sessioni precedenti: dropdown → precompila Thread ID; ↻ ricarica lista.
+        sessions_dd.change(
+            fn=_on_session_selected,
+            inputs=[sessions_dd],
+            outputs=[resume_id],
+        )
+        sessions_refresh_btn.click(
+            fn=_refresh_sessions,
+            inputs=[],
+            outputs=[sessions_dd, sessions_status_md],
+        )
 
         # Resume (with diff-check pre-flight): apply settings → check diffs.
         # The diff-check itself is fast and doesn't stream, so we don't lock
