@@ -64,6 +64,21 @@ def resolve_target(
     tool_call_id: Annotated[str, InjectedToolCallId] = None,
     state: Annotated[AstroState, InjectedState] = None,
 ) -> Command:
+    """
+    Resolve the session target name to RA/DEC coordinates via SIMBAD.
+
+    Reads the target name from session state (set at pipeline initialization),
+    or accepts an explicit override. Stores the resolved coordinates in
+    dataset.acquisition_meta.target_coords for downstream plate solving tools
+    (color_calibrate, plate_solve).
+
+    SIMBAD accepts catalog names ('M42', 'NGC 1976', 'IC 434') and common names
+    ('Orion Nebula', 'Andromeda Galaxy'). Do NOT pass combined strings like
+    'M42 Orion Nebula' — use just 'M42' or just 'Orion Nebula'.
+
+    If resolution fails, the tool automatically retries with just the first word
+    of the name before returning a failure result.
+    """
     session_name = ((state or {}).get("session") or {}).get("target_name")
     query = (target_name or session_name or "").strip()
 
@@ -75,7 +90,6 @@ def resolve_target(
 
     coords, resolved_via = _try_resolve(query)
     if coords is None:
-        # Nessuna scrittura su target_coords: non si cancellano coordinate già valide
         return Command(update={"messages": [_tool_msg(tool_call_id, {
             "status": "failed",
             "target_name": query,
