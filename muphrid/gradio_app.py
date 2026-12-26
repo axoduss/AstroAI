@@ -1555,8 +1555,26 @@ async def send_message(
     try:
         snap = await _GRAPH.aget_state(config)
         gate_open = review_ctl.review_is_open((snap.values or {}).get("review_session"))
-    except Exception:
-        gate_open = True
+    except Exception as e:
+        # Fail-closed: if we cannot determine the gate state, do NOT guess.
+        # A previous version assumed gate_open=True here, which sent a
+        # Command(resume=...) into a graph that was not waiting at an
+        # interrupt — the user's message was silently lost. Now: log the
+        # traceback, show a readable error in chat, touch nothing in the
+        # graph (no resume, no state update, no stream) and ask the user
+        # to resend or reopen the review.
+        logger.exception("send_message: aget_state failed")
+        chat_messages.append({
+            "role": "assistant",
+            "content": (
+                f"I couldn't read the session state before sending your message "
+                f"(`{type(e).__name__}: {e}`). Your message was NOT sent — "
+                "nothing was modified. Please send it again, or reopen/start "
+                "the review if the problem persists."
+            ),
+        })
+        yield chat_messages, activity_log, gallery_images, pool_gallery_images, variant_pool, proposal, state, gr.skip()
+        return
     if gate_open:
         stream_input = Command(resume=review_ctl.feedback_resume_event(user_text))
     else:
