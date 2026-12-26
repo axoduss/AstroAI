@@ -1336,6 +1336,7 @@ def make_agent_node(model_factory):
         # they prevent the bad message from being persisted in the first
         # place AND let us recover existing checkpoints.
         messages = _strip_empty_ai_messages(messages)
+        messages = _ensure_tool_message_identity(messages)
 
         response = model.invoke(messages)
         logger.info("agent_node usage_metadata=%s", getattr(response, "usage_metadata", None))

@@ -384,6 +384,24 @@ async def _init_async_resources():
     _GRAPH = build_graph(checkpointer=checkpointer)
     logger.info("Async resources initialized: graph + AsyncSqliteSaver")
 
+    # Prune stale threads from the checkpoint DB: AsyncSqliteSaver writes a
+    # full-state checkpoint per super-step and never compacts, so the DB
+    # grows forever across sessions (each session gets a fresh thread_id).
+    # Done AFTER the graph is built, with the just-initialized checkpointer
+    # protected; best-effort — never blocks startup if it fails.
+    try:
+        from muphrid.sessions import prune_checkpoint_threads
+        prune_status = prune_checkpoint_threads(
+            db_path="checkpoints.db", keep=10, vacuum=True,
+        )
+        if not prune_status.get("ok"):
+            logger.warning(
+                "Pulizia checkpoint DB non riuscita (avvio comunque): %s",
+                prune_status.get("error"),
+            )
+    except Exception as e:  # pragma: no cover - defensive, never block startup
+        logger.warning("Pulizia checkpoint DB saltata (avvio comunque): %s", e)
+
 
 def _check_checkpoint_db_integrity(db_path: str) -> None:
     """
