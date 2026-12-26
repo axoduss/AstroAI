@@ -171,6 +171,14 @@ class AnalyzeImageInput(BaseModel):
             "specific image."
         ),
     )
+    name: str = Field(
+        default="analyze_image",
+        description=(
+            "Tool name written into the returned ToolMessage. Internal use: "
+            "LangChain requires each ToolMessage to carry the tool name so "
+            "the message history stays valid. Leave at the default."
+        ),
+    )
 
 
 # ── Data loading ─────────────────────────────────────────────────────────────
@@ -812,6 +820,7 @@ def analyze_image(
     star_distribution: bool = True,
     wavelet_scales: int = 3,
     background_box_size: int | None = None,
+    name: str = "analyze_image",
     tool_call_id: Annotated[str, InjectedToolCallId] = None,
     state: Annotated[dict, InjectedState] = None,
 ) -> Command:
