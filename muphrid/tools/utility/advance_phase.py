@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field
 
 from muphrid.graph import review as review_ctl
 from muphrid.graph.state import AstroState, PhaseSnapshot, ProcessingPhase, RegressionWarning, Replace
+from muphrid.tools._toolmsg import make_tool_msg
 
 
 # ── Pydantic input schema ──────────────────────────────────────────────────────
@@ -1147,7 +1148,7 @@ def advance_phase(
             "review_session is open"
         )
         return Command(update={
-            "messages": [ToolMessage(content=msg, tool_call_id=tool_call_id)],
+            "messages": [make_tool_msg("advance_phase", tool_call_id, msg)],
         })
 
     # Guard: export_final MUST be called before the pipeline can reach COMPLETE.
@@ -1160,7 +1161,7 @@ def advance_phase(
             )
             logger.warning(f"advance_phase BLOCKED: {current.value} → COMPLETE — export_done not set")
             return Command(update={
-                "messages": [ToolMessage(content=msg, tool_call_id=tool_call_id)],
+                "messages": [make_tool_msg("advance_phase", tool_call_id, msg)],
             })
 
     # Scan calls made in this phase (shared by requirement check + report writer)
@@ -1180,7 +1181,7 @@ def advance_phase(
             f"{len(violations)} requirement(s) unmet"
         )
         return Command(update={
-            "messages": [ToolMessage(content=msg, tool_call_id=tool_call_id)],
+            "messages": [make_tool_msg("advance_phase", tool_call_id, msg)],
         })
 
     # Guard: artifact post-condition check (disk-truth). The call-trace check
@@ -1207,7 +1208,7 @@ def advance_phase(
             f"{len(artifact_violations)} artifact(s) missing"
         )
         return Command(update={
-            "messages": [ToolMessage(content=msg, tool_call_id=tool_call_id)],
+            "messages": [make_tool_msg("advance_phase", tool_call_id, msg)],
         })
 
     logger.info(f"advance_phase tool: {current.value} → {next_phase.value} | reason: {reason}")
@@ -1309,8 +1310,5 @@ def advance_phase(
             "last_analysis_snapshot": None,
             "phase_checkpoints": new_phase_checkpoint_entry,
         },
-        "messages": [ToolMessage(
-            content=json.dumps(result, indent=2),
-            tool_call_id=tool_call_id,
-        )],
+        "messages": [make_tool_msg("advance_phase", tool_call_id, result)],
     })

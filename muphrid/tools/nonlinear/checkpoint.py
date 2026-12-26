@@ -35,6 +35,8 @@ from langgraph.prebuilt import InjectedState
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
+from muphrid.tools._toolmsg import make_tool_msg
+
 
 class SaveCheckpointInput(BaseModel):
     name: str = Field(
@@ -95,17 +97,19 @@ def save_checkpoint(
 
     if not current_image:
         return Command(update={
-            "messages": [ToolMessage(
-                content="Cannot save checkpoint: no current_image is set.",
-                tool_call_id=tool_call_id,
+            "messages": [make_tool_msg(
+                "save_checkpoint",
+                tool_call_id,
+                "Cannot save checkpoint: no current_image is set.",
             )],
         })
 
     if not Path(current_image).exists():
         return Command(update={
-            "messages": [ToolMessage(
-                content=f"Cannot save checkpoint: file does not exist: {current_image}",
-                tool_call_id=tool_call_id,
+            "messages": [make_tool_msg(
+                "save_checkpoint",
+                tool_call_id,
+                f"Cannot save checkpoint: file does not exist: {current_image}",
             )],
         })
 
@@ -142,10 +146,7 @@ def save_checkpoint(
 
     return Command(update={
         "metadata": {"checkpoints": {name: entry}},
-        "messages": [ToolMessage(
-            content=json.dumps(summary, indent=2),
-            tool_call_id=tool_call_id,
-        )],
+        "messages": [make_tool_msg("save_checkpoint", tool_call_id, summary)],
     })
 
 
@@ -174,23 +175,23 @@ def restore_checkpoint(
 
     if not checkpoints:
         return Command(update={
-            "messages": [ToolMessage(
-                content=(
-                    "No checkpoints are available yet. The graph creates "
-                    "automatic checkpoints before post-stack image-modifying "
-                    "tools, and save_checkpoint can create deliberate named "
-                    "bookmarks."
-                ),
-                tool_call_id=tool_call_id,
+            "messages": [make_tool_msg(
+                "restore_checkpoint",
+                tool_call_id,
+                "No checkpoints are available yet. The graph creates "
+                "automatic checkpoints before post-stack image-modifying "
+                "tools, and save_checkpoint can create deliberate named "
+                "bookmarks.",
             )],
         })
 
     if name not in checkpoints:
         available = ", ".join(f"'{k}'" for k in checkpoints)
         return Command(update={
-            "messages": [ToolMessage(
-                content=f"Checkpoint '{name}' does not exist. Available: {available}",
-                tool_call_id=tool_call_id,
+            "messages": [make_tool_msg(
+                "restore_checkpoint",
+                tool_call_id,
+                f"Checkpoint '{name}' does not exist. Available: {available}",
             )],
         })
 
@@ -201,9 +202,10 @@ def restore_checkpoint(
     restore_image_space = entry["image_space"]
     if not Path(restore_path).exists():
         return Command(update={
-            "messages": [ToolMessage(
-                content=f"Checkpoint '{name}' file no longer exists: {restore_path}",
-                tool_call_id=tool_call_id,
+            "messages": [make_tool_msg(
+                "restore_checkpoint",
+                tool_call_id,
+                f"Checkpoint '{name}' file no longer exists: {restore_path}",
             )],
         })
 
@@ -260,10 +262,7 @@ def restore_checkpoint(
     update: dict = {
         "paths": {"current_image": restore_path},
         "metadata": {"image_space": restore_image_space},
-        "messages": [ToolMessage(
-            content=json.dumps(summary, indent=2),
-            tool_call_id=tool_call_id,
-        )],
+        "messages": [make_tool_msg("restore_checkpoint", tool_call_id, summary)],
     }
     if not noop:
         # Real restore — clear stale analysis bookkeeping. Merge

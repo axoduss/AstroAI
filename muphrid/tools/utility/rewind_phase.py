@@ -43,7 +43,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated
 
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
 from langchain_core.tools.base import InjectedToolCallId
 from langgraph.prebuilt import InjectedState
@@ -51,6 +51,7 @@ from langgraph.types import Command
 from pydantic import BaseModel, Field
 
 from muphrid.graph.state import AstroState, PhaseSnapshot, ProcessingPhase, Replace
+from muphrid.tools._toolmsg import make_tool_msg
 
 logger = logging.getLogger(__name__)
 
@@ -209,66 +210,57 @@ def rewind_phase(
     if target is None:
         valid = ", ".join(p.value for p in _PHASE_ORDER if p != ProcessingPhase.COMPLETE)
         return Command(update={
-            "messages": [ToolMessage(
-                content=(
-                    f"rewind_phase: target_phase '{target_phase}' is not a "
-                    f"valid ProcessingPhase. Valid values: {valid}."
+            "messages": [make_tool_msg(
+                "rewind_phase",
+                tool_call_id,
+                (
+ f"rewind_phase: target_phase '{target_phase}' is not a " f"valid ProcessingPhase. Valid values: {valid}." 
                 ),
-                tool_call_id=tool_call_id,
             )],
         })
 
     if target == current:
         return Command(update={
-            "messages": [ToolMessage(
-                content=(
-                    f"rewind_phase: target_phase '{target.value}' is the current "
-                    f"phase. Use restore_checkpoint for within-phase rollback."
+            "messages": [make_tool_msg(
+                "rewind_phase",
+                tool_call_id,
+                (
+ f"rewind_phase: target_phase '{target.value}' is the current " f"phase. Use restore_checkpoint for within-phase rollback." 
                 ),
-                tool_call_id=tool_call_id,
             )],
         })
 
     if _PHASE_INDEX.get(target, 99) >= _PHASE_INDEX.get(current, 0):
         return Command(update={
-            "messages": [ToolMessage(
-                content=(
-                    f"rewind_phase: target_phase '{target.value}' is not earlier "
-                    f"than the current phase '{current.value}'. rewind_phase "
-                    f"only moves backward — to advance, call advance_phase."
+            "messages": [make_tool_msg(
+                "rewind_phase",
+                tool_call_id,
+                (
+ f"rewind_phase: target_phase '{target.value}' is not earlier " f"than the current phase '{current.value}'. rewind_phase " f"only moves backward — to advance, call advance_phase." 
                 ),
-                tool_call_id=tool_call_id,
             )],
         })
 
     if target.value not in phase_checkpoints:
         captured = sorted(phase_checkpoints.keys()) or ["(none)"]
         return Command(update={
-            "messages": [ToolMessage(
-                content=(
-                    f"rewind_phase: no snapshot captured for phase "
-                    f"'{target.value}'. Snapshots are written by advance_phase "
-                    f"as the pipeline enters each phase, so a phase the "
-                    f"pipeline never reached has no entry to restore. "
-                    f"Available snapshots: {', '.join(captured)}."
+            "messages": [make_tool_msg(
+                "rewind_phase",
+                tool_call_id,
+                (
+ f"rewind_phase: no snapshot captured for phase " f"'{target.value}'. Snapshots are written by advance_phase " f"as the pipeline enters each phase, so a phase the " f"pipeline never reached has no entry to restore. " f"Available snapshots: {', '.join(captured)}." 
                 ),
-                tool_call_id=tool_call_id,
             )],
         })
 
     if rewind_counts.get(target.value, 0) >= 1:
         return Command(update={
-            "messages": [ToolMessage(
-                content=(
-                    f"rewind_phase: phase '{target.value}' has already been "
-                    f"rewound to once. The first rewind is the safety net; a "
-                    f"second would suggest a structural problem the framework "
-                    f"can't fix on its own. Surface the situation in your next "
-                    f"message — describe what's not converging — so the human "
-                    f"can decide whether to flag a dataset issue or accept the "
-                    f"current state."
+            "messages": [make_tool_msg(
+                "rewind_phase",
+                tool_call_id,
+                (
+ f"rewind_phase: phase '{target.value}' has already been " f"rewound to once. The first rewind is the safety net; a " f"second would suggest a structural problem the framework " f"can't fix on its own. Surface the situation in your next " f"message — describe what's not converging — so the human " f"can decide whether to flag a dataset issue or accept the " f"current state." 
                 ),
-                tool_call_id=tool_call_id,
             )],
         })
 
@@ -389,8 +381,5 @@ def rewind_phase(
             state.get("review_session"),
             reason="phase_rewound",
         ),
-        "messages": [ToolMessage(
-            content=json.dumps(result, indent=2, default=str),
-            tool_call_id=tool_call_id,
-        )],
+        "messages": [make_tool_msg("rewind_phase", tool_call_id, result)],
     })

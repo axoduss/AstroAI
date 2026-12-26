@@ -43,6 +43,7 @@ from pydantic import BaseModel, Field
 
 from muphrid.graph import review as review_ctl
 from muphrid.graph.state import AstroState
+from muphrid.tools._toolmsg import make_tool_msg
 
 logger = logging.getLogger(__name__)
 
@@ -116,10 +117,8 @@ def commit_variant(
                 f"{active_gate_tool!r} for variant {variant_id!r}"
             )
             return Command(update={
-                "messages": [ToolMessage(
-                    content=json.dumps(blocked_payload),
-                    tool_call_id=tool_call_id,
-                )],
+                "messages": [make_tool_msg(
+                    "commit_variant", tool_call_id, blocked_payload)],
             })
 
     result = build_variant_promotion_update(state, variant_id)
@@ -151,10 +150,8 @@ def commit_variant(
                 f"(idempotent no-op)"
             )
             return Command(update={
-                "messages": [ToolMessage(
-                    content=json.dumps(already_payload),
-                    tool_call_id=tool_call_id,
-                )],
+                "messages": [make_tool_msg(
+                    "commit_variant", tool_call_id, already_payload)],
             })
 
         valid_ids = [v.get("id", "?") for v in pool]
@@ -179,10 +176,8 @@ def commit_variant(
             f"(valid={valid_ids})"
         )
         return Command(update={
-            "messages": [ToolMessage(
-                content=json.dumps(error_payload),
-                tool_call_id=tool_call_id,
-            )],
+            "messages": [make_tool_msg(
+                "commit_variant", tool_call_id, error_payload)],
         })
 
     variant, update = result
@@ -196,10 +191,8 @@ def commit_variant(
             v.get("id") for v in pool if v.get("id") != variant["id"]
         ],
     }
-    update["messages"] = [ToolMessage(
-        content=json.dumps(success_payload),
-        tool_call_id=tool_call_id,
-    )]
+    update["messages"] = [make_tool_msg(
+        "commit_variant", tool_call_id, success_payload)]
 
     logger.info(
         f"commit_variant: {variant['id']} → current_image; "

@@ -15,28 +15,25 @@ directly), never a raw exception on a None path. The error text tells the
 agent exactly which tool to call first (mirroring the existing pattern in
 analyze_image, which already handled this correctly).
 """
-
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
-from langchain_core.messages import ToolMessage
 from langgraph.types import Command
 
 
-def _error_command(tool_call_id, payload: dict) -> Command:
+def _error_command(tool_call_id, payload: dict, tool_name: str | None = None) -> Command:
+    from muphrid.tools._toolmsg import make_tool_msg
+    name = tool_name or "tool"
     return Command(update={
-        "messages": [ToolMessage(
-            content=json.dumps(payload, indent=2, default=str),
-            tool_call_id=tool_call_id,
-        )],
+        "messages": [make_tool_msg(name, tool_call_id, payload)],
     })
 
 
 def current_image_or_error(
     state: dict,
     tool_call_id: str | None,
+    tool_name: str | None = None,
     *,
     prerequisite: str = "siril_stack",
     extra_hint: str | None = None,
@@ -73,7 +70,7 @@ def current_image_or_error(
         }
         if extra_hint:
             payload["hint"] = extra_hint
-        return None, _error_command(tool_call_id, payload)
+        return None, _error_command(tool_call_id, payload, tool_name=tool_name)
 
     return Path(str(image_path)), None
 
@@ -82,6 +79,7 @@ def require_state_key_or_error(
     state: dict,
     tool_call_id: str | None,
     key_path: tuple[str, ...],
+    tool_name: str | None = None,
     *,
     prerequisite: str,
     what: str,
@@ -103,6 +101,6 @@ def require_state_key_or_error(
                     f"do not retry this tool until '{dotted}' is populated."
                 ),
             }
-            return None, _error_command(tool_call_id, payload)
+            return None, _error_command(tool_call_id, payload, tool_name=tool_name)
         node = node[key]
     return node, None

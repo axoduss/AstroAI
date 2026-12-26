@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field
 
 from muphrid.graph.state import AstroState
 from muphrid.tools._guards import current_image_or_error, require_state_key_or_error
+from muphrid.tools._toolmsg import make_tool_msg
 from muphrid.tools._siril import fits_has_nan, run_siril_script
 
 
@@ -354,6 +355,7 @@ def stretch_image(
     """
     working_dir, wdir_err = require_state_key_or_error(
         state, tool_call_id, ("dataset", "working_dir"),
+        tool_name="stretch_image",
         prerequisite="ingest_dataset",
         what="stretch_image (it needs the dataset working directory)",
     )
@@ -371,6 +373,7 @@ def stretch_image(
     if not image_path or not str(image_path).strip():
         return current_image_or_error(
             state, tool_call_id,
+            tool_name="stretch_image",
             prerequisite="siril_stack",
             extra_hint=(
                 "stretch_image needs the linear master light produced by "
@@ -397,22 +400,21 @@ def stretch_image(
     _stretch_variants: dict = state.get("metadata", {}).get("stretch_variants", {})
     if _stretch_variants.get(output_suffix) == _args_fingerprint:
         return Command(update={
-            "messages": [ToolMessage(
-                content=(
-                    f"DUPLICATE STRETCH REJECTED — output_suffix={output_suffix!r} with these "
-                    f"exact parameters was already applied. The variant already exists "
-                    f"and re-running with identical parameters would produce an identical "
-                    f"result.\n\n"
-                    f"What to do:\n"
-                    f" - Call select_stretch_variant(variant='{output_suffix}') to switch "
-                    f"to this variant, then call analyze_image to evaluate it.\n"
-                    f" - To create a genuinely different variant: use a new output_suffix "
-                    f"AND change the parameters (e.g. lower stretch_amount for 'gentle', "
-                    f"higher for 'aggressive', different highlight_protection).\n"
-                    f" - If the existing variants are good enough: call "
-                    f"select_stretch_variant to pick the best one, then advance_phase."
-                ),
-                tool_call_id=tool_call_id,
+            "messages": [make_tool_msg(
+                "stretch_image",
+                tool_call_id,
+                f"DUPLICATE STRETCH REJECTED — output_suffix={output_suffix!r} with these "
+                f"exact parameters was already applied. The variant already exists "
+                f"and re-running with identical parameters would produce an identical "
+                f"result.\n\n"
+                f"What to do:\n"
+                f" - Call select_stretch_variant(variant='{output_suffix}') to switch "
+                f"to this variant, then call analyze_image to evaluate it.\n"
+                f" - To create a genuinely different variant: use a new output_suffix "
+                f"AND change the parameters (e.g. lower stretch_amount for 'gentle', "
+                f"higher for 'aggressive', different highlight_protection).\n"
+                f" - If the existing variants are good enough: call "
+                f"select_stretch_variant to pick the best one, then advance_phase."
             )],
         })
 
@@ -592,7 +594,7 @@ def stretch_image(
         # Heuristic snapshot stays diagnostic; image_space (above) is the
         # authoritative render contract. See CLAUDE.md.
         "metrics": {"is_linear_estimate": False},
-        "messages": [ToolMessage(content=json.dumps(summary, indent=2, default=str), tool_call_id=tool_call_id)],
+        "messages": [make_tool_msg("stretch_image", tool_call_id, summary)],
     })
 
 
@@ -630,29 +632,30 @@ def select_stretch_variant(
 
     if not stretch_variants:
         return Command(update={
-            "messages": [ToolMessage(
-                content="No stretch variants exist yet. Call stretch_image first.",
-                tool_call_id=tool_call_id,
+            "messages": [make_tool_msg(
+                "select_stretch_variant",
+                tool_call_id,
+                "No stretch variants exist yet. Call stretch_image first.",
             )],
         })
 
     if variant not in stretch_variants:
         available = ", ".join(f"'{k}'" for k in stretch_variants)
         return Command(update={
-            "messages": [ToolMessage(
-                content=(
-                    f"Variant '{variant}' does not exist. "
-                    f"Available variants: {available}"
-                ),
-                tool_call_id=tool_call_id,
+            "messages": [make_tool_msg(
+                "select_stretch_variant",
+                tool_call_id,
+                f"Variant '{variant}' does not exist. "
+                f"Available variants: {available}",
             )],
         })
 
     if not pre_stretch:
         return Command(update={
-            "messages": [ToolMessage(
-                content="Internal error: pre_stretch_image not set in metadata.",
-                tool_call_id=tool_call_id,
+            "messages": [make_tool_msg(
+                "select_stretch_variant",
+                tool_call_id,
+                "Internal error: pre_stretch_image not set in metadata.",
             )],
         })
 
@@ -664,12 +667,11 @@ def select_stretch_variant(
         variant_path = variant_path.with_suffix(".fits")
     if not variant_path.exists():
         return Command(update={
-            "messages": [ToolMessage(
-                content=(
-                    f"Variant '{variant}' was recorded but the file is missing. "
-                    f"Call stretch_image with output_suffix='{variant}' to recreate it."
-                ),
-                tool_call_id=tool_call_id,
+            "messages": [make_tool_msg(
+                "select_stretch_variant",
+                tool_call_id,
+                f"Variant '{variant}' was recorded but the file is missing. "
+                f"Call stretch_image with output_suffix='{variant}' to recreate it.",
             )],
         })
 
@@ -686,18 +688,15 @@ def select_stretch_variant(
         # has already crossed the linear → display transition. State must
         # reflect this so preview/export render decisions are correct.
         "metadata": {"image_space": "display"},
-        "messages": [ToolMessage(
-            content=json.dumps({
-                "selected_variant": variant,
-                "method": params.get("method", "unknown"),
-                "status": "active",
-                "hint": (
-                    "This variant is now the active image. Call analyze_image "
-                    "to evaluate it. You can create additional variants with "
-                    "stretch_image — all variants stretch from the same linear "
-                    "master, so they are independent."
-                ),
-            }, indent=2),
-            tool_call_id=tool_call_id,
-        )],
+        "messages": [make_tool_msg("select_stretch_variant", tool_call_id, {
+            "selected_variant": variant,
+            "method": params.get("method", "unknown"),
+            "status": "active",
+            "hint": (
+                "This variant is now the active image. Call analyze_image "
+                "to evaluate it. You can create additional variants with "
+                "stretch_image — all variants stretch from the same linear "
+                "master, so they are independent."
+            ),
+        })],
     })
