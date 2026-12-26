@@ -1168,24 +1168,112 @@ def _strip_empty_ai_messages(messages: list) -> list:
     return out
     
     
+def _aimessage_tool_calls(msg: AIMessage) -> list[dict]:
+    """
+    Estrae le tool_calls di un AIMessage, con recupero dai checkpoint.
+
+    Dopo un round-trip di serializzazione (checkpoint sqlite / deserializzazione
+    langchain) un AIMessage può avere `tool_calls` vuota con le chiamate
+    conservate solo in `additional_kwargs['tool_calls']` (formato raw OpenAI,
+    tipico dei messaggi salvati da versioni precedenti o da altri backend).
+    Senza questo recupero, _ensure_tool_message_identity non può risalire
+    a name/tool_call_id e il payload verso il modello resta incompleto.
+    """
+    calls = [dict(tc) for tc in (msg.tool_calls or []) if isinstance(tc, dict)]
+    if calls:
+        return calls
+    raw = (msg.additional_kwargs or {}).get("tool_calls")
+    if not isinstance(raw, list):
+        return calls
+    for tc in raw:
+        if not isinstance(tc, dict):
+            continue
+        fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+        name = fn.get("name") or tc.get("name")
+        if not name:
+            continue
+        cid = tc.get("id") or fn.get("id") or tc.get("tool_call_id")
+        args = fn.get("arguments") or tc.get("args") or {}
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except (ValueError, TypeError):
+                args = {}
+        calls.append({"name": name, "args": args, "id": cid})
+    return calls
+
+
 def _ensure_tool_message_identity(messages: list) -> list:
-    """Completa name/tool_call_id mancanti nei ToolMessage (solo sul payload)."""
+    """
+    Completa name/tool_call_id mancanti nei ToolMessage (solo sul payload).
+
+    Gestisce anche i messaggi ricaricati dal checkpoint:
+    - AIMessage le cui tool_calls sono sopravvissute solo in additional_kwargs;
+    - ToolMessage senza tool_call_id: viene associato alla tool_call non ancora
+      risponduta dell'AIMessage precedente più vicina (se unica); con più
+      chiamate aperte si prova il match per name, altrimenti si assume l'ordine
+      di emissione (prima chiamata non risponduta).
+    - ToolMessage non riconciliabile: warning chiaro, nessuna eccezione,
+      il messaggio resta invariato nel payload.
+    """
     id_to_name: dict[str, str] = {}
-    open_calls: list[str] = []
+    # Per ogni AIMessage dell'history: le sue tool_calls e quali sono state
+    # già rispondute da un ToolMessage (per id).
+    ai_entries: list[dict] = []
     out = []
     fixed = 0
+    unresolved = 0
     for m in messages:
-        if isinstance(m, AIMessage) and m.tool_calls:
-            for tc in m.tool_calls:
+        if isinstance(m, AIMessage):
+            calls = _aimessage_tool_calls(m)
+            for tc in calls:
                 if tc.get("id"):
                     id_to_name[tc["id"]] = tc["name"]
-                    open_calls.append(tc["id"])
+            ai_entries.append({"calls": calls, "answered": set()})
             out.append(m)
         elif isinstance(m, ToolMessage):
-            tc_id = m.tool_call_id or (open_calls[0] if len(open_calls) == 1 else None)
-            name = m.name or id_to_name.get(tc_id)
-            if tc_id in open_calls:
-                open_calls.remove(tc_id)
+            tc_id = m.tool_call_id
+            name = m.name
+            if not tc_id:
+                # Associazione euristica: l'AIMessage precedente più vicina
+                # che ha ancora una tool_call senza risposta.
+                for entry in reversed(ai_entries):
+                    avail = [
+                        tc for tc in entry["calls"]
+                        if tc.get("id") and tc["id"] not in entry["answered"]
+                    ]
+                    if not avail:
+                        continue
+                    if len(avail) == 1:
+                        tc_id = avail[0]["id"]
+                    elif name:
+                        by_name = [tc for tc in avail if tc["name"] == name]
+                        if len(by_name) == 1:
+                            tc_id = by_name[0]["id"]
+                        else:
+                            tc_id = avail[0]["id"]
+                    else:
+                        # Più chiamate aperte e nessun name: fallback
+                        # sull'ordine di emissione.
+                        tc_id = avail[0]["id"]
+                    break
+            if not name and tc_id:
+                name = id_to_name.get(tc_id)
+            # Segna la chiamata come risponduta, se riconosciuta.
+            if tc_id:
+                for entry in reversed(ai_entries):
+                    if any(tc.get("id") == tc_id for tc in entry["calls"]):
+                        entry["answered"].add(tc_id)
+                        break
+            if not tc_id:
+                unresolved += 1
+                logger.warning(
+                    "_ensure_tool_message_identity: ToolMessage non riconciliabile "
+                    "(nessun tool_call_id, nessun name, nessuna tool_call aperta "
+                    "nell'AIMessage precedente) — lasciato invariato nel payload"
+                )
+                out.append(m)
+                continue
             if name != m.name or tc_id != m.tool_call_id:
                 m = m.model_copy(update={"name": name, "tool_call_id": tc_id})
                 fixed += 1
@@ -1194,6 +1282,11 @@ def _ensure_tool_message_identity(messages: list) -> list:
             out.append(m)
     if fixed:
         logger.warning(f"_ensure_tool_message_identity: completati {fixed} ToolMessage")
+    if unresolved:
+        logger.warning(
+            f"_ensure_tool_message_identity: {unresolved} ToolMessage non "
+            "riconciliabili nel payload (vedi warning precedenti)"
+        )
     return out
 
 
