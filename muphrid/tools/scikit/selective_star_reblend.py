@@ -42,6 +42,7 @@ from skimage.measure import label, regionprops
 from skimage.morphology import binary_dilation, disk
 
 from muphrid.graph.state import AstroState
+from muphrid.tools._toolmsg import make_tool_msg
 
 
 # ── Pydantic input schema ──────────────────────────────────────────────────────
@@ -596,8 +597,5 @@ def selective_star_reblend(
             "previous_image": prev_current,
         },
         "metadata": {"image_space": incoming_image_space},
-        "messages": [ToolMessage(
-            content=json.dumps(payload, indent=2, default=str),
-            tool_call_id=tool_call_id,
-        )],
+        "messages": [make_tool_msg("selective_star_reblend", tool_call_id, payload)],
     })

@@ -48,7 +48,8 @@ from muphrid.config import load_settings
 from muphrid.graph.state import AstroState
 from muphrid.tools._siril import run_siril_script
 from muphrid.tools._siril import SirilError
-from muphrid.tools._guards import current_image_or_error
+from muphrid.tools._guards import current_image_or_error, require_state_key_or_error
+from muphrid.tools._toolmsg import make_tool_msg
 
 logger = logging.getLogger(__name__)
 
@@ -652,8 +653,14 @@ def noise_reduction(
     the output filename: '_denoise' (graxpert), '_siril_denoise' (siril),
     '_bilateral_denoise' (bilateral).
     """
-    working_dir = state["dataset"]["working_dir"]
-    image_path, _gs_err = current_image_or_error(state, tool_call_id)
+    working_dir, _wd_err = require_state_key_or_error(
+        state, tool_call_id, ("dataset", "working_dir"),
+        tool_name="noise_reduction",
+        prerequisite="ingest_dataset", what="noise_reduction",
+    )
+    if _wd_err is not None:
+        return _wd_err
+    image_path, _gs_err = current_image_or_error(state, tool_call_id, tool_name="noise_reduction")
     if _gs_err is not None:
         return _gs_err
 
@@ -752,5 +759,5 @@ def noise_reduction(
     return Command(update={
         "paths": {"current_image": str(output_path)},
         "metadata": {"image_space": incoming_image_space},
-        "messages": [ToolMessage(content=json.dumps(summary, indent=2, default=str), tool_call_id=tool_call_id)],
+        "messages": [make_tool_msg("noise_reduction", tool_call_id, summary)],
     })

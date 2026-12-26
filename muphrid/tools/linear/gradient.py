@@ -57,6 +57,7 @@ from muphrid.graph.state import AstroState
 from muphrid.hardware import get_hardware_info
 from muphrid.tools._guards import current_image_or_error, require_state_key_or_error
 from muphrid.tools._siril import run_siril_script
+from muphrid.tools._toolmsg import make_tool_msg
 
 logger = logging.getLogger(__name__)
 
@@ -451,11 +452,12 @@ def remove_gradient(
     """
     working_dir, wd_err = require_state_key_or_error(
         state, tool_call_id, ("dataset", "working_dir"),
+        tool_name="remove_gradient",
         prerequisite="ingest_dataset", what="remove_gradient",
     )
     if wd_err is not None:
         return wd_err
-    image_path, ci_err = current_image_or_error(state, tool_call_id)
+    image_path, ci_err = current_image_or_error(state, tool_call_id, tool_name="remove_gradient")
     if ci_err is not None:
         return ci_err
 
@@ -573,8 +575,5 @@ def remove_gradient(
         # Gradient removal subtracts a smooth model from the linear data
         # and produces linear output. See Metadata.image_space.
         "metadata": {"image_space": "linear"},
-        "messages": [ToolMessage(
-            content=json.dumps(summary, indent=2, default=str),
-            tool_call_id=tool_call_id,
-        )],
+        "messages": [make_tool_msg("remove_gradient", tool_call_id, summary)],
     })

@@ -36,6 +36,7 @@ from skimage.morphology import binary_dilation, binary_erosion, diamond, disk, s
 
 from muphrid.graph.state import AstroState
 from muphrid.tools._guards import current_image_or_error, require_state_key_or_error
+from muphrid.tools._toolmsg import make_tool_msg
 
 _FOOTPRINT_BUILDERS = {
     "disk": disk,
@@ -414,11 +415,12 @@ def create_mask(
     """
     working_dir, wd_err = require_state_key_or_error(
         state, tool_call_id, ("dataset", "working_dir"),
+        tool_name="create_mask",
         prerequisite="ingest_dataset", what="create_mask",
     )
     if wd_err is not None:
         return wd_err
-    image_path, _gs_err = current_image_or_error(state, tool_call_id)
+    image_path, _gs_err = current_image_or_error(state, tool_call_id, tool_name="create_mask")
     if _gs_err is not None:
         return _gs_err
 
@@ -511,5 +513,5 @@ def create_mask(
 
     return Command(update={
         "paths": {"latest_mask": str(mask_output_path)},
-        "messages": [ToolMessage(content=json.dumps(summary, indent=2, default=str), tool_call_id=tool_call_id)],
+        "messages": [make_tool_msg("create_mask", tool_call_id, summary)],
     })

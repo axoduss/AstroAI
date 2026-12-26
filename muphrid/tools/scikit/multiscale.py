@@ -46,7 +46,8 @@ from pydantic import BaseModel, Field
 from scipy.ndimage import convolve1d
 
 from muphrid.graph.state import AstroState
-from muphrid.tools._guards import current_image_or_error
+from muphrid.tools._guards import current_image_or_error, require_state_key_or_error
+from muphrid.tools._toolmsg import make_tool_msg
 
 
 # ── B3-spline à trous transform ────────────────────────────────────────────────
@@ -367,8 +368,14 @@ def multiscale_process(
     transform is implemented directly using scipy.ndimage.convolve1d with kernel
     [1/16, 4/16, 6/16, 4/16, 1/16] and inter-scale holes (stride=2^i).
     """
-    working_dir = state["dataset"]["working_dir"]
-    image_path, _gs_err = current_image_or_error(state, tool_call_id)
+    working_dir, _wd_err = require_state_key_or_error(
+        state, tool_call_id, ("dataset", "working_dir"),
+        tool_name="multiscale_process",
+        prerequisite="ingest_dataset", what="multiscale_process",
+    )
+    if _wd_err is not None:
+        return _wd_err
+    image_path, _gs_err = current_image_or_error(state, tool_call_id, tool_name="multiscale_process")
     if _gs_err is not None:
         return _gs_err
 
@@ -475,5 +482,5 @@ def multiscale_process(
     return Command(update={
         "paths": {"current_image": str(out_path)},
         "metadata": {"image_space": incoming_image_space},
-        "messages": [ToolMessage(content=json.dumps(summary, indent=2, default=str), tool_call_id=tool_call_id)],
+        "messages": [make_tool_msg("multiscale_process", tool_call_id, summary)],
     })

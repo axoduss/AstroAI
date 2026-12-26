@@ -45,7 +45,8 @@ from pydantic import BaseModel, Field
 
 from muphrid.graph.state import AstroState
 from muphrid.tools._siril import fits_has_nan, run_siril_script, siril_script_path
-from muphrid.tools._guards import current_image_or_error
+from muphrid.tools._guards import current_image_or_error, require_state_key_or_error
+from muphrid.tools._toolmsg import make_tool_msg
 
 
 # ── Pydantic input schemas ────────────────────────────────────────────────────
@@ -405,8 +406,14 @@ def deconvolution(
     PSF can be saved (-savepsf via psf_config.save_psf) for reuse across
     multiple deconvolution attempts with different rl/wiener parameters.
 """
-    working_dir = state["dataset"]["working_dir"]
-    image_path, _gs_err = current_image_or_error(state, tool_call_id)
+    working_dir, _wd_err = require_state_key_or_error(
+        state, tool_call_id, ("dataset", "working_dir"),
+        tool_name="deconvolution",
+        prerequisite="ingest_dataset", what="deconvolution",
+    )
+    if _wd_err is not None:
+        return _wd_err
+    image_path, _gs_err = current_image_or_error(state, tool_call_id, tool_name="deconvolution")
     if _gs_err is not None:
         return _gs_err
 
@@ -515,5 +522,5 @@ def deconvolution(
         # The operation preserves linearity — it inverts a convolution in the
         # same value space. See Metadata.image_space.
         "metadata": {"image_space": "linear"},
-        "messages": [ToolMessage(content=json.dumps(summary, indent=2, default=str), tool_call_id=tool_call_id)],
+        "messages": [make_tool_msg("deconvolution", tool_call_id, summary)],
     })
