@@ -14,6 +14,7 @@ import re
 import sys
 import unicodedata
 from datetime import datetime
+from pathlib import Path
 
 import typer
 from langchain_core.messages import HumanMessage
@@ -259,7 +260,10 @@ def process(
             "halt; resume the run with --resume <thread_id>."
         ),
     ),
-    db: str = typer.Option("checkpoints.db", help="Path to SQLite checkpoint database."),
+    db: str = typer.Option(
+        str(Path.home() / ".muphrid" / "checkpoints.db"),
+        help="Path to SQLite checkpoint database (default: stable path under ~/.muphrid).",
+    ),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Enable debug logging."),
 ) -> None:
     """Process a dataset from raw frames to final export."""

@@ -22,6 +22,61 @@ logger = logging.getLogger(__name__)
 
 _SESSIONS_INDEX = Path.home() / ".muphrid" / "sessions.json"
 
+# Percorso stabile e assoluto del DB dei checkpoint: sempre ancorato sotto
+# ~/.muphrid (la stessa directory dell'indice sessioni), indipendente dalla
+# directory di lavoro corrente. Prima della fix il letterale "checkpoints.db"
+# relativo faceva sparire DB e sessioni avviando l'app da un'altra cartella.
+_CHECKPOINT_DB_PATH = Path.home() / ".muphrid" / "checkpoints.db"
+
+
+def checkpoint_db_path() -> str:
+    """Return the absolute, stable checkpoint DB path (creating ~/.muphrid)."""
+    _CHECKPOINT_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    return str(_CHECKPOINT_DB_PATH)
+
+
+def migrate_legacy_checkpoint_db(legacy_path: str | Path | None = None) -> bool:
+    """Move a legacy cwd-relative checkpoints.db into ~/.muphrid.
+
+    Older versions stored the DB with the relative literal "checkpoints.db",
+    so its location depended on the directory the app was launched from.
+    If that legacy file exists (default: ./checkpoints.db) and no DB exists
+    yet at the new stable path, copy it there (plus -wal/-shm sidecars if
+    present) and log the operation. Never raises, never overwrites an
+    existing new-path DB. Returns True if a migration happened.
+    """
+    import shutil
+
+    if legacy_path is None:
+        legacy_path = Path.cwd() / "checkpoints.db"
+    legacy = Path(legacy_path)
+    try:
+        if not legacy.is_file():
+            return False
+        new = Path(checkpoint_db_path())
+        if new.exists():
+            logger.info(
+                "Vecchio checkpoints.db trovato in %s ma il nuovo esiste già "
+                "in %s: nessuna migrazione (il vecchio resta intatto).",
+                legacy, new,
+            )
+            return False
+        new.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(legacy, new)
+        for sidecar in ("-wal", "-shm"):
+            side = Path(str(legacy) + sidecar)
+            if side.is_file():
+                shutil.copy2(side, Path(str(new) + sidecar))
+        logger.info(
+            "Migrato il vecchio checkpoints.db da %s a %s: le sessioni "
+            "precedenti restano disponibili avviando l'app da qualsiasi "
+            "cartella.", legacy, new,
+        )
+        return True
+    except OSError as e:
+        logger.warning("Migrazione checkpoints.db saltata (non bloccante): %s", e)
+        return False
+
 
 def register_session(thread_id: str, working_dir: str) -> None:
     """Record a thread_id → working_dir mapping for later resume lookup.

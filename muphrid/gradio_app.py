@@ -373,12 +373,15 @@ async def _init_async_resources():
     # or, when LANGGRAPH_AUTO_RECOVER_DB is set, attempt the recovery
     # routine (see scripts/recover_checkpoint_db.py — quarantines the
     # broken file and rebuilds a clean one from readable rows).
-    _check_checkpoint_db_integrity("checkpoints.db")
+    from muphrid.sessions import checkpoint_db_path, migrate_legacy_checkpoint_db
+    migrate_legacy_checkpoint_db()
+    _DB = checkpoint_db_path()
+    _check_checkpoint_db_integrity(_DB)
 
     serde = JsonPlusSerializer(
         allowed_msgpack_modules=[("muphrid.graph.state", "ProcessingPhase")]
     )
-    conn = await aiosqlite.connect("checkpoints.db")
+    conn = await aiosqlite.connect(_DB)
     checkpointer = AsyncSqliteSaver(conn=conn, serde=serde)
     await checkpointer.setup()
     _GRAPH = build_graph(checkpointer=checkpointer)
@@ -392,7 +395,7 @@ async def _init_async_resources():
     try:
         from muphrid.sessions import prune_checkpoint_threads
         prune_status = prune_checkpoint_threads(
-            db_path="checkpoints.db", keep=10, vacuum=True,
+            db_path=_DB, keep=10, vacuum=True,
         )
         if not prune_status.get("ok"):
             logger.warning(
@@ -1848,7 +1851,13 @@ def stop_session(chat_messages: list[dict], state: dict):
 # ── Sessioni precedenti (elenco thread da checkpoints.db) ────────────────────
 
 
-def _list_previous_sessions(db_path: str = "checkpoints.db") -> list:
+def _list_previous_sessions(db_path: str | None = None) -> list:
+    """List previous session threads from the stable checkpoint DB path."""
+    from muphrid.sessions import checkpoint_db_path
+    return _read_sessions_db(db_path or checkpoint_db_path())
+
+
+def _read_sessions_db(db_path: str) -> list:
     """
     Read thread_ids from the LangGraph checkpoints table, most recent first.
 
