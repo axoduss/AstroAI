@@ -341,7 +341,10 @@ def _run_graxpert_denoise(
     logger.info("GraXpert denoising command: %s", " ".join(cmd))
 
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        result = subprocess.run(
+            cmd, capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=600,
+        )
     except subprocess.TimeoutExpired as e:
         # Keep whatever output the process produced before the timeout so
         # the log shows WHERE it hung (model download, inference, ...).

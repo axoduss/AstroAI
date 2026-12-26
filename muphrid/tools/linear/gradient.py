@@ -301,7 +301,10 @@ def _run_graxpert_bge(
         cmd.append("-bg")
     cmd.append(str(image_path))
 
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    result = subprocess.run(
+        cmd, capture_output=True, text=True, encoding="utf-8",
+        errors="replace", timeout=300,
+    )
 
     if result.returncode != 0:
         raise RuntimeError(

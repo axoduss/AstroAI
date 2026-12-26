@@ -93,12 +93,35 @@ def siril_script_path(path: Path | str, working_dir: Path | str) -> str:
     if link.is_symlink():
         if link.resolve() != src:
             link.unlink()
-            link.symlink_to(src)
+            _make_link_or_copy(link, src)
     elif not link.exists():
         wd.mkdir(parents=True, exist_ok=True)
-        link.symlink_to(src)
+        _make_link_or_copy(link, src)
 
     return clean_name
+
+
+def _make_link_or_copy(link: Path, src: Path) -> None:
+    """Create ``link`` pointing at ``src``; fall back to a copy on failure.
+
+    ``Path.symlink_to`` raises OSError on Windows when Developer Mode is
+    disabled (winerror 1314, "A required privilege is not held by the
+    client") and PermissionError on restricted filesystems. Since the link
+    is only used to give Siril a whitespace-free name, a plain copy is an
+    acceptable fallback — muphrid run folders are per-session, so the copy
+    dies with the run folder like the symlink would.
+    """
+    try:
+        link.symlink_to(src)
+    except (OSError, PermissionError) as exc:
+        import logging
+        import shutil
+
+        logging.getLogger(__name__).warning(
+            "symlink_to non riuscito per %s (%s: %s); uso una copia",
+            link, type(exc).__name__, exc,
+        )
+        shutil.copy2(src, link)
 
 
 def fits_nlayers(fits_path: Path | str) -> int:
@@ -294,6 +317,8 @@ def run_siril_script(
             [siril_bin, "-d", working_dir, "-s", script_path],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
         )
     finally:

@@ -94,7 +94,10 @@ def _run_starnet(
     if upscale:
         cmd.append("-u")
 
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    result = subprocess.run(
+        cmd, capture_output=True, text=True, encoding="utf-8",
+        errors="replace", timeout=600,
+    )
 
     if result.returncode != 0:
         raise RuntimeError(

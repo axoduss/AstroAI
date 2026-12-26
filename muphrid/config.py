@@ -375,7 +375,8 @@ def _check_siril(siril_bin: str) -> None:
             "Download: https://siril.org/download/"
         )
     result = subprocess.run(
-        [siril_bin, "--version"], capture_output=True, text=True, timeout=10
+        [siril_bin, "--version"], capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=10
     )
     output = (result.stdout + result.stderr).strip()
     match = re.search(r"(\d+)\.(\d+)", output)
@@ -532,7 +533,8 @@ def _check_exiftool() -> None:
             "ExifTool is required for reading EXIF metadata from camera RAW files."
         )
     result = subprocess.run(
-        [exiftool_path, "-ver"], capture_output=True, text=True, timeout=10
+        [exiftool_path, "-ver"], capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=10
     )
     version_str = result.stdout.strip()
     try:

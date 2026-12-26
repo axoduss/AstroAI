@@ -182,7 +182,8 @@ def solve_with_astap(
     )
     try:
         proc = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=timeout,
+            cmd, capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=timeout,
         )
     except subprocess.TimeoutExpired as exc:
         raise AstapError(

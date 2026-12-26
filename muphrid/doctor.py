@@ -306,7 +306,8 @@ def _probe_version(path: str, args: tuple[str, ...], *, enabled: bool = True) ->
         return ""
     try:
         result = subprocess.run(
-            [path, *args], capture_output=True, text=True, timeout=_PROBE_TIMEOUT
+            [path, *args], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=_PROBE_TIMEOUT
         )
         output = (result.stdout + result.stderr).strip()
     except (OSError, subprocess.SubprocessError):

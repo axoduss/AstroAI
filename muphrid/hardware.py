@@ -280,7 +280,8 @@ def _nvidia_smi_inventory() -> list[str]:
         out = subprocess.run(
             ["nvidia-smi", "--query-gpu=name,memory.total,driver_version",
              "--format=csv,noheader"],
-            capture_output=True, text=True, timeout=10,
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=10,
         )
     except (OSError, subprocess.SubprocessError):
         return []
@@ -309,7 +310,8 @@ def _wmi_inventory() -> list[str]:
              "$vram = if ($ram -and $ram -gt 0) { [string][math]::Round($ram / 1MB) + ' MiB' } else { 'n.d.' }; "
              "$drv = if ($_.DriverVersion) { $_.DriverVersion } else { 'n.d.' }; "
              "$_.Name + ' | ' + $vram + ' | driver ' + $drv }"],
-            capture_output=True, text=True, timeout=15,
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=15,
         )
     except (OSError, subprocess.SubprocessError):
         return []
