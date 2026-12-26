@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -107,6 +108,95 @@ def lookup_session_dir(thread_id: str) -> str | None:
 
 
 # ── Checkpoint DB pruning ─────────────────────────────────────────────────────
+
+# ── Previous-runs cleanup ─────────────────────────────────────────────────────
+
+def cleanup_previous_runs(
+    runs_dir: str | "os.PathLike[str]",
+    current_thread_id: str,
+    keep: int = 2,
+    max_attempts: int = 3,
+) -> dict:
+    """Remove old run directories under runs/, centralising the policy.
+
+    Policy (single source of truth — both the RAW and the FITS ingest paths
+    call this; they MUST NOT re-implement the env check or the deletion loop):
+
+    - CLEANUP_PREVIOUS_RUNS env var, checked ONCE here (default: true).
+      A falsy value ("false", "0", "no") → no deletion at all.
+    - Never deletes the current run directory (current_thread_id).
+    - Keeps the `keep` most recently modified run directories besides the
+      current one, so hours of processing are not lost to a mistyped
+      thread_id or a shared root.
+    - Deletion failure is NON-FATAL: logs a warning and continues. The
+      ingest must never die because housekeeping could not remove a folder.
+
+    Never raises: on catastrophic problems (runs_dir unreadable) returns a
+    status dict with `ok=False` so callers can surface it in their summary.
+    """
+    import shutil
+    import time
+
+    status: dict = {
+        "ok": False, "enabled": True, "removed": [], "skipped": [],
+        "protected": [current_thread_id], "error": None,
+    }
+    raw = os.environ.get("CLEANUP_PREVIOUS_RUNS", "true").strip().lower()
+    if raw in ("false", "0", "no", "off"):
+        status["enabled"] = False
+        status["ok"] = True
+        return status
+
+    from pathlib import Path as _P
+    runs = _P(runs_dir)
+    if not runs.exists():
+        status["ok"] = True
+        return status
+
+    try:
+        candidates = [d for d in runs.iterdir() if d.is_dir()]
+    except OSError as e:
+        status["error"] = f"runs-dir-unreadable: {e}"
+        logger.warning("cleanup_previous_runs: %s", status["error"])
+        return status
+
+    # Protect the current run and the `keep` most recent others (by mtime)
+    others = sorted(
+        (d for d in candidates if d.name != current_thread_id),
+        key=lambda d: d.stat().st_mtime,
+        reverse=True,
+    )
+    keep_names = {d.name for d in others[: max(0, int(keep))]}
+    status["protected"].extend(sorted(keep_names))
+
+    for item in others:
+        if item.name in keep_names:
+            status["skipped"].append(item.name)
+            continue
+        for attempt in range(max_attempts):
+            try:
+                shutil.rmtree(item)
+                status["removed"].append(item.name)
+                break
+            except OSError:
+                # Windows: file open in another app; macOS: Spotlight indexing
+                time.sleep(0.5)
+        else:
+            logger.warning(
+                "cleanup_previous_runs: impossibile rimuovere %s dopo %d "
+                "tentativi (file aperto o bloccato?) — ingest proseguito",
+                item, max_attempts,
+            )
+            status["skipped"].append(item.name)
+
+    status["ok"] = True
+    if status["removed"]:
+        logger.info(
+            "cleanup_previous_runs: eliminate %d run precedenti: %s",
+            len(status["removed"]), status["removed"],
+        )
+    return status
+
 
 def prune_checkpoint_threads(
     db_path: str = "checkpoints.db",
