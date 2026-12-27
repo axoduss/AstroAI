@@ -646,12 +646,12 @@ def _proposal_from_review_session(
 
 def _append_chat_once(chat_messages: list[dict], role: str, content: str) -> None:
     """Append a chat message unless it is an immediate duplicate."""
-    text = (content or "").strip()
+    text = text_content(content).strip()
     if not text:
         return
     for m in reversed(chat_messages[-8:]):
         if (m.get("role") == role and not m.get("metadata")
-                and (m.get("content") or "").strip() == text):
+                and text_content(m.get("content")).strip() == text):
             return
     chat_messages.append({"role": role, "content": text})
 
