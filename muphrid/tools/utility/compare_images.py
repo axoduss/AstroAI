@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Annotated
 
 from langchain_core.messages import ToolMessage
+from muphrid.tools._toolmsg import make_tool_msg
 from langchain_core.tools import tool
 from langchain_core.tools.base import InjectedToolCallId
 from langgraph.prebuilt import InjectedState
@@ -203,21 +204,15 @@ def compare_images(
     resolved, unknown, pool, checkpoints = _resolve_refs(refs, state)
 
     if unknown:
-        return Command(update={"messages": [ToolMessage(
-            content=json.dumps({
+        return Command(update={"messages": [make_tool_msg("compare_images", tool_call_id, json.dumps({
                 "error": f"Unknown reference(s): {unknown}.",
                 "available_variant_ids": sorted(pool.keys()) or ["(none)"],
                 "available_checkpoints": sorted(checkpoints.keys()) or ["(none)"],
                 "hint": "Use 'current' for the active working image.",
-            }, indent=2),
-            tool_call_id=tool_call_id,
-        )]})
+            }, indent=2))]})
 
     if not resolved:
-        return Command(update={"messages": [ToolMessage(
-            content=json.dumps({"error": "No references provided to compare."}),
-            tool_call_id=tool_call_id,
-        )]})
+        return Command(update={"messages": [make_tool_msg("compare_images", tool_call_id, json.dumps({"error": "No references provided to compare."}))]})
 
     working_dir = state["dataset"]["working_dir"]
     phase = state.get("phase")
@@ -277,7 +272,4 @@ def compare_images(
             f"and clipping are not directly comparable across linear and display."
         )
 
-    return Command(update={"messages": [ToolMessage(
-        content=json.dumps(payload, indent=2, default=str),
-        tool_call_id=tool_call_id,
-    )]})
+    return Command(update={"messages": [make_tool_msg("compare_images", tool_call_id, json.dumps(payload, indent=2, default=str))]})

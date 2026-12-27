@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Annotated
 
 from langchain_core.messages import HumanMessage, ToolMessage
+from muphrid.tools._toolmsg import make_tool_msg
 from langchain_core.tools import tool
 from langchain_core.tools.base import InjectedToolCallId
 from langgraph.prebuilt import InjectedState
@@ -210,10 +211,7 @@ def flag_dataset_issue(
         "human_response_received": bool(response_text),
     }
 
-    messages: list = [ToolMessage(
-        content=json.dumps(result, indent=2, default=str),
-        tool_call_id=tool_call_id,
-    )]
+    messages: list = [make_tool_msg("flag_dataset_issue", tool_call_id, json.dumps(result, indent=2, default=str))]
     if response_text:
         # Surface the human's response as a HumanMessage so the agent's
         # next turn treats it as natural conversation context. The

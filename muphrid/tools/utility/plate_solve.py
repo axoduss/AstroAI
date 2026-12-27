@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Annotated
 
 from langchain_core.messages import ToolMessage
+from muphrid.tools._toolmsg import make_tool_msg
 from langchain_core.tools import tool
 from langchain_core.tools.base import InjectedToolCallId
 from langgraph.prebuilt import InjectedState
@@ -247,10 +248,7 @@ def _failure_message(summary: dict, tool_call_id: str | None) -> Command:
             "plate_solve_coords": None,
             "pixel_scale": None,
         },
-        "messages": [ToolMessage(
-            content=json.dumps(summary, indent=2, default=str),
-            tool_call_id=tool_call_id,
-        )],
+        "messages": [make_tool_msg("plate_solve", tool_call_id, json.dumps(summary, indent=2, default=str))],
     })
 
 
@@ -382,10 +380,7 @@ def _solve_with_astap_fallback(
                 "plate_solve_coords": coords,
                 "pixel_scale": pixel_scale,
             },
-            "messages": [ToolMessage(
-                content=json.dumps(summary, indent=2, default=str),
-                tool_call_id=tool_call_id,
-            )],
+            "messages": [make_tool_msg("plate_solve", tool_call_id, json.dumps(summary, indent=2, default=str))],
         }
         if dataset_delta:
             update["dataset"] = dataset_delta
@@ -649,7 +644,7 @@ def plate_solve(
                 "plate_solve_coords": coords,
                 "pixel_scale": pixel_scale,
             },
-            "messages": [ToolMessage(content=json.dumps(summary, indent=2, default=str), tool_call_id=tool_call_id)],
+            "messages": [make_tool_msg("plate_solve", tool_call_id, json.dumps(summary, indent=2, default=str))],
         }
         if dataset_delta:
             update["dataset"] = dataset_delta

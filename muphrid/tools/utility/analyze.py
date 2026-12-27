@@ -28,6 +28,7 @@ import numpy as np
 from astropy.io import fits as astropy_fits
 from astropy.stats import mad_std
 from langchain_core.messages import ToolMessage
+from muphrid.tools._toolmsg import make_tool_msg
 from langchain_core.tools import tool
 from langchain_core.tools.base import InjectedToolCallId
 from langgraph.prebuilt import InjectedState
@@ -966,16 +967,12 @@ def analyze_image(
     if not image_path:
         import json
         return Command(update={
-            "messages": [ToolMessage(
-                content=json.dumps({
+            "messages": [make_tool_msg("analyze_image", tool_call_id, json.dumps({
                     "error": "No image available to analyze. current_image is not set in state. "
                     "This is expected before stacking — the pipeline is working with a "
                     "multi-frame sequence, not a single image. analyze_image will produce "
                     "results after siril_stack creates the integrated master light."
-                }),
-                tool_call_id=tool_call_id,
-                name=name,
-            )],
+                }))],
         })
 
     img_path = Path(image_path)
@@ -1329,15 +1326,11 @@ def analyze_image(
             # snapshot field, other metadata values are preserved.
             "metadata": {"last_analysis_snapshot": metrics_update},
             "messages": [
-                ToolMessage(
-                    content=json.dumps(
+                make_tool_msg("analyze_image", tool_call_id, json.dumps(
                         message_payload,
                         indent=2,
                         default=str,
-                    ),
-                    tool_call_id=tool_call_id,
-                    name=name,
-                )
+                    ))
             ],
         }
     )

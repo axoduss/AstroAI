@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import Annotated
 
 from langchain_core.messages import ToolMessage
+from muphrid.tools._toolmsg import make_tool_msg
 from langchain_core.tools import tool
 from langchain_core.tools.base import InjectedToolCallId
 from langgraph.prebuilt import InjectedState
@@ -611,5 +612,5 @@ def siril_stack(
         # Stacking integrates linear frames into a linear master. image_space
         # is the authoritative render-state contract; see Metadata.image_space.
         "metadata": {"image_space": "linear"},
-        "messages": [ToolMessage(content=json.dumps(summary, indent=2, default=str), tool_call_id=tool_call_id)],
+        "messages": [make_tool_msg("siril_stack", tool_call_id, json.dumps(summary, indent=2, default=str))],
     })

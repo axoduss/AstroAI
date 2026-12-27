@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Annotated
 
 from langchain_core.messages import ToolMessage
+from muphrid.tools._toolmsg import make_tool_msg
 from langchain_core.tools import tool
 from langchain_core.tools.base import InjectedToolCallId
 from langgraph.prebuilt import InjectedState
@@ -148,5 +149,5 @@ def convert_sequence(
 
     return Command(update={
         "paths": {"lights_sequence": result["sequence_name"]},
-        "messages": [ToolMessage(content=json.dumps(result, indent=2, default=str), tool_call_id=tool_call_id)],
+        "messages": [make_tool_msg("convert_sequence", tool_call_id, json.dumps(result, indent=2, default=str))],
     })

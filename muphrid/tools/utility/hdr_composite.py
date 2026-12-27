@@ -62,6 +62,7 @@ from typing import Annotated
 import numpy as np
 from astropy.io import fits as astropy_fits
 from langchain_core.messages import ToolMessage
+from muphrid.tools._toolmsg import make_tool_msg
 from langchain_core.tools import tool
 from langchain_core.tools.base import InjectedToolCallId
 from langgraph.graph import END, StateGraph
@@ -586,10 +587,7 @@ def hdr_composite(
         "paths": final_state["paths"],
         "metadata": {"image_space": "display"},
         "metrics": {"is_linear_estimate": False},
-        "messages": [ToolMessage(
-            content=json.dumps(summary, indent=2, default=str),
-            tool_call_id=tool_call_id,
-        )],
+        "messages": [make_tool_msg("hdr_composite", tool_call_id, json.dumps(summary, indent=2, default=str))],
     }
 
     return Command(update=update)

@@ -35,6 +35,7 @@ from typing import Annotated
 import numpy as np
 from astropy.io import fits as astropy_fits
 from langchain_core.messages import ToolMessage
+from muphrid.tools._toolmsg import make_tool_msg
 from langchain_core.tools import tool
 from langchain_core.tools.base import InjectedToolCallId
 from langgraph.prebuilt import InjectedState
@@ -359,8 +360,5 @@ def hsv_adjust(
         # HSV adjust is a perceptual-space colour edit applied post-stretch;
         # input and output are both display space. See Metadata.image_space.
         "metadata": {"image_space": "display"},
-        "messages": [ToolMessage(
-            content=json.dumps(summary, indent=2, default=str),
-            tool_call_id=tool_call_id,
-        )],
+        "messages": [make_tool_msg("hsv_adjust", tool_call_id, json.dumps(summary, indent=2, default=str))],
     })

@@ -36,6 +36,7 @@ from typing import Annotated
 import numpy as np
 from astropy.io import fits
 from langchain_core.messages import ToolMessage
+from muphrid.tools._toolmsg import make_tool_msg
 from langchain_core.tools import tool
 from langchain_core.tools.base import InjectedToolCallId
 from langgraph.prebuilt import InjectedState
@@ -590,5 +591,5 @@ def build_masters(
     result_content = json.dumps(result, indent=2)
     return Command(update={
         "paths": {"masters": {ft: str(master_fits)}},
-        "messages": [ToolMessage(content=result_content, tool_call_id=tool_call_id)],
+        "messages": [make_tool_msg("build_masters", tool_call_id, result_content)],
     })

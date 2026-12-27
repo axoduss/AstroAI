@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Annotated
 
 from langchain_core.messages import ToolMessage
+from muphrid.tools._toolmsg import make_tool_msg
 from langchain_core.tools import tool
 from langchain_core.tools.base import InjectedToolCallId
 from langgraph.prebuilt import InjectedState
@@ -410,5 +411,5 @@ def analyze_frames(
     # existing dict and never risk clobbering a parallel sibling tool's key.
     return Command(update={
         "metrics": {"frame_stats": frame_metrics, "frame_summary": summary},
-        "messages": [ToolMessage(content=json.dumps(summary, indent=2), tool_call_id=tool_call_id)],
+        "messages": [make_tool_msg("analyze_frames", tool_call_id, json.dumps(summary, indent=2))],
     })

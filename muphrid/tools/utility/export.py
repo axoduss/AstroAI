@@ -50,6 +50,7 @@ from pathlib import Path
 from typing import Annotated
 
 from langchain_core.messages import ToolMessage
+from muphrid.tools._toolmsg import make_tool_msg
 from langchain_core.tools import tool
 from langchain_core.tools.base import InjectedToolCallId
 from langgraph.prebuilt import InjectedState
@@ -457,10 +458,7 @@ def export_final(
 
     return Command(update={
         "metadata": metadata_delta,
-        "messages": [ToolMessage(
-            content=json.dumps(summary, indent=2),
-            tool_call_id=tool_call_id,
-        )],
+        "messages": [make_tool_msg("export_final", tool_call_id, json.dumps(summary, indent=2))],
     })
 
 
@@ -580,8 +578,5 @@ def commit_export(
     update, summary = commit_export_update(state, note=note)
     return Command(update={
         **update,
-        "messages": [ToolMessage(
-            content=json.dumps(summary, indent=2),
-            tool_call_id=tool_call_id,
-        )],
+        "messages": [make_tool_msg("commit_export", tool_call_id, json.dumps(summary, indent=2))],
     })

@@ -72,6 +72,7 @@ from datetime import datetime, timezone
 from typing import Annotated
 
 from langchain_core.messages import ToolMessage
+from muphrid.tools._toolmsg import make_tool_msg
 from langchain_core.tools import tool
 from langchain_core.tools.base import InjectedToolCallId
 from langgraph.prebuilt import InjectedState
@@ -209,11 +210,7 @@ def present_for_review(
         }
         logger.warning("present_for_review blocked: no active HITL gate")
         return Command(update={
-            "messages": [ToolMessage(
-                content=json.dumps(blocked, indent=2),
-                name="present_for_review",
-                tool_call_id=tool_call_id,
-            )],
+            "messages": [make_tool_msg("present_for_review", tool_call_id, json.dumps(blocked, indent=2))],
         })
 
     pool = list(state.get("variant_pool", []) or [])
@@ -246,26 +243,18 @@ def present_for_review(
             f"present_for_review: invalid ids {invalid} (valid: {valid_ids})"
         )
         return Command(update={
-            "messages": [ToolMessage(
-                content=json.dumps(error, indent=2),
-                name="present_for_review",
-                tool_call_id=tool_call_id,
-            )],
+            "messages": [make_tool_msg("present_for_review", tool_call_id, json.dumps(error, indent=2))],
         })
 
     if mode not in ("add", "replace"):
         return Command(update={
-            "messages": [ToolMessage(
-                content=json.dumps({
+            "messages": [make_tool_msg("present_for_review", tool_call_id, json.dumps({
                     "status": "error",
                     "message": (
                         f"present_for_review: invalid mode {mode!r}. "
                         f"Valid modes: 'add', 'replace'."
                     ),
-                }, indent=2),
-                name="present_for_review",
-                tool_call_id=tool_call_id,
-            )],
+                }, indent=2))],
         })
 
     # Build new entries for the supplied ids.
@@ -307,18 +296,14 @@ def present_for_review(
     review_ids = {e.get("variant_id") for e in review_set_after}
     if recommendation and recommendation not in review_ids:
         return Command(update={
-            "messages": [ToolMessage(
-                content=json.dumps({
+            "messages": [make_tool_msg("present_for_review", tool_call_id, json.dumps({
                     "status": "error",
                     "message": (
                         f"present_for_review: recommendation {recommendation!r} "
                         "is not in the resulting review_session.proposal "
                         f"candidate set: {sorted(review_ids)}."
                     ),
-                }, indent=2),
-                name="present_for_review",
-                tool_call_id=tool_call_id,
-            )],
+                }, indent=2))],
         })
 
     proposal_artifact = review_ctl.proposal_from_candidates(
@@ -361,9 +346,5 @@ def present_for_review(
 
     return Command(update={
         "review_session": updated_review_session,
-        "messages": [ToolMessage(
-            content=json.dumps(summary, indent=2),
-            name="present_for_review",
-            tool_call_id=tool_call_id,
-        )],
+        "messages": [make_tool_msg("present_for_review", tool_call_id, json.dumps(summary, indent=2))],
     })

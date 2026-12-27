@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Annotated
 
 from langchain_core.messages import ToolMessage
+from muphrid.tools._toolmsg import make_tool_msg
 from langchain_core.tools import tool
 from langchain_core.tools.base import InjectedToolCallId
 from langgraph.prebuilt import InjectedState
@@ -143,10 +144,7 @@ def present_images(
 
     if not valid_images:
         return Command(update={
-            "messages": [ToolMessage(
-                content=json.dumps({"status": "error", "message": "No valid image paths found."}),
-                tool_call_id=tool_call_id,
-            )],
+            "messages": [make_tool_msg("present_images", tool_call_id, json.dumps({"status": "error", "message": "No valid image paths found."}))],
         })
 
     # Honesty about visual access. When vlm_autonomous is off and the call
@@ -216,8 +214,5 @@ def present_images(
 
     return Command(update={
         "visual_context": new_visual_context,
-        "messages": [ToolMessage(
-            content=json.dumps(result),
-            tool_call_id=tool_call_id,
-        )],
+        "messages": [make_tool_msg("present_images", tool_call_id, json.dumps(result))],
     })

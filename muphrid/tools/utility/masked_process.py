@@ -54,6 +54,7 @@ from pathlib import Path
 from typing import Annotated
 
 from langchain_core.messages import ToolMessage
+from muphrid.tools._toolmsg import make_tool_msg
 from langchain_core.tools import tool
 from langchain_core.tools.base import InjectedToolCallId
 from langgraph.graph import END, StateGraph
@@ -420,10 +421,7 @@ def masked_process(
 
     update: dict = {
         "paths": final_state["paths"],
-        "messages": [ToolMessage(
-            content=json.dumps(summary, indent=2, default=str),
-            tool_call_id=tool_call_id,
-        )],
+        "messages": [make_tool_msg("masked_process", tool_call_id, json.dumps(summary, indent=2, default=str))],
     }
     # Propagate image_space from the inner subgraph: the inner tool wrote
     # its image_space into the subgraph state, and the blend (pixel_math)

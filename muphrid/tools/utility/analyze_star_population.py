@@ -34,6 +34,7 @@ import numpy as np
 from astropy.io import fits as astropy_fits
 from astropy.stats import mad_std
 from langchain_core.messages import ToolMessage
+from muphrid.tools._toolmsg import make_tool_msg
 from langchain_core.tools import tool
 from langchain_core.tools.base import InjectedToolCallId
 from langgraph.prebuilt import InjectedState
@@ -258,13 +259,10 @@ def analyze_star_population(
     bg_noise = float(mad_std(lum))
     if bg_noise <= 0:
         return Command(update={
-            "messages": [ToolMessage(
-                content=json.dumps({
+            "messages": [make_tool_msg("analyze_star_population", tool_call_id, json.dumps({
                     "count": 0,
                     "note": "MAD noise <= 0; image appears constant.",
-                }, indent=2),
-                tool_call_id=tool_call_id,
-            )]
+                }, indent=2))]
         })
 
     bg_level = float(np.median(lum))
@@ -289,16 +287,13 @@ def analyze_star_population(
 
     if sources is None or len(sources) == 0:
         return Command(update={
-            "messages": [ToolMessage(
-                content=json.dumps({
+            "messages": [make_tool_msg("analyze_star_population", tool_call_id, json.dumps({
                     "count": 0,
                     "threshold_sigma": threshold_sigma,
                     "fwhm_guess": fwhm_guess,
                     "bg_noise_mad": bg_noise,
                     "note": "No sources detected at the given threshold.",
-                }, indent=2),
-                tool_call_id=tool_call_id,
-            )]
+                }, indent=2))]
         })
 
     xs = np.array(sources["xcentroid"], dtype=np.float32)
@@ -392,8 +387,5 @@ def analyze_star_population(
     }
 
     return Command(update={
-        "messages": [ToolMessage(
-            content=json.dumps(payload, indent=2, default=str),
-            tool_call_id=tool_call_id,
-        )]
+        "messages": [make_tool_msg("analyze_star_population", tool_call_id, json.dumps(payload, indent=2, default=str))]
     })

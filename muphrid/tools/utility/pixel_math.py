@@ -32,6 +32,7 @@ from typing import Annotated
 import numpy as np
 from astropy.io import fits
 from langchain_core.messages import ToolMessage
+from muphrid.tools._toolmsg import make_tool_msg
 from langchain_core.tools import tool
 from langchain_core.tools.base import InjectedToolCallId
 from langgraph.prebuilt import InjectedState
@@ -285,8 +286,5 @@ def pixel_math(
             "previous_image": prev_current,
         },
         "metadata": {"image_space": incoming_image_space},
-        "messages": [ToolMessage(
-            content=json.dumps(summary, indent=2, default=str),
-            tool_call_id=tool_call_id,
-        )],
+        "messages": [make_tool_msg("pixel_math", tool_call_id, json.dumps(summary, indent=2, default=str))],
     })
