@@ -46,6 +46,7 @@ Siril commands (verified against Siril 1.4 CLI docs):
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 from typing import Annotated
 
@@ -404,7 +405,6 @@ def export_final(
         )
 
         final_path = write_dir / result_path.name
-        import shutil
         shutil.move(str(result_path), str(final_path))
 
         file_size_mb = round(final_path.stat().st_size / (1024 * 1024), 2)
@@ -505,7 +505,7 @@ def _commit_tentative_export(tentative: dict) -> tuple[list[dict], str]:
                 f"commit_export: destination already exists and is not the "
                 f"tentative source: {dst}. Resolve manually before retrying."
             )
-        src.rename(dst)
+        shutil.move(str(src), str(dst))
         moved_entry = dict(entry)
         moved_entry["path"] = str(dst)
         moved.append(moved_entry)
