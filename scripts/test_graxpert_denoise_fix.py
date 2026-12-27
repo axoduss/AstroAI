@@ -63,11 +63,12 @@ def _run_denoise(opts, fake_run):
     import shutil as real_shutil
     import muphrid.tools.linear.noise_reduction as nr
 
-    orig = (pathlib.Path.unlink, pathlib.Path.rename, pathlib.Path.exists, real_shutil.copy2)
+    orig = (pathlib.Path.unlink, pathlib.Path.rename, pathlib.Path.exists, real_shutil.copy2, real_shutil.move)
     pathlib.Path.unlink = lambda self, **kw: None
     pathlib.Path.rename = lambda self, tgt: None
     pathlib.Path.exists = lambda self: bool(output_exists_v[0])
     real_shutil.copy2 = lambda *a, **kw: None
+    real_shutil.move = lambda *a, **kw: None
     output_exists_v = [fake_run.returncode == 0]
 
     patches = _patched_run(fake_run)
@@ -76,7 +77,7 @@ def _run_denoise(opts, fake_run):
              mock.patch.object(nr, "shutil", create=True):
             nr._run_graxpert_denoise(_fake_image(), opts)
     finally:
-        (pathlib.Path.unlink, pathlib.Path.rename, pathlib.Path.exists, real_shutil.copy2) = orig
+        (pathlib.Path.unlink, pathlib.Path.rename, pathlib.Path.exists, real_shutil.copy2, real_shutil.move) = orig
     return run_mock
 
 

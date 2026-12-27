@@ -29,10 +29,10 @@ def text_content(msg_content) -> str:
         texts = []
         for block in msg_content:
             if isinstance(block, dict) and block.get("type") == "text":
-                texts.append(block.get("text", ""))
+                texts.append(block.get("text") or "")
             elif isinstance(block, str):
                 texts.append(block)
-        return "\n".join(texts) if texts else str(msg_content)
+        return "\n".join(texts)
     return str(msg_content)
 
 

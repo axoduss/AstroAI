@@ -330,9 +330,22 @@ def _first(v):
     return str(v)
 
 
+def _first_bool(v) -> bool:
+    """Normalize a Gradio 6 checkbox payload to a strict Python bool."""
+    if isinstance(v, (list, tuple)):
+        v = v[0] if v else False
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, str):
+        return v.strip().lower() in ("true", "1", "yes", "on")
+    return bool(v)
+
+
 def _make_thread_id(target: str) -> str:
+    import re
     ts = datetime.now().strftime("%Y%m%d-%H%M%S")
-    slug = _first(target).lower().replace(" ", "-")[:30]
+    raw = _first(target).lower()
+    slug = re.sub(r"[^a-z0-9-]+", "-", raw).strip("-")[:30] or "target"
     return f"run-{slug}-{ts}"
 
 
@@ -3371,8 +3384,8 @@ def build_app() -> gr.Blocks:
         # Settings applied reactively via .change() — immediate effect.
         # Gradio 6 may deliver these values as list-wrapped payloads; each
         # lambda normalizes with _first() before use.
-        autonomous_mode.change(fn=lambda v: set_autonomous(_first(v)), inputs=[autonomous_mode])
-        vlm_present.change(fn=lambda v: set_vlm_autonomous(_first(v)), inputs=[vlm_present])
+        autonomous_mode.change(fn=lambda v: set_autonomous(_first_bool(v)), inputs=[autonomous_mode])
+        vlm_present.change(fn=lambda v: set_vlm_autonomous(_first_bool(v)), inputs=[vlm_present])
         vlm_retention.change(fn=lambda v: set_vlm_retention_max(int(_first(v))), inputs=[vlm_retention])
 
 
@@ -3387,7 +3400,7 @@ def build_app() -> gr.Blocks:
         from muphrid.graph.hitl import set_hitl_tool_enabled
         for hitl_key, cb in _hitl_checkboxes.items():
             cb.change(
-                fn=lambda v, k=hitl_key: set_hitl_tool_enabled(k, bool(_first(v))),
+                fn=lambda v, k=hitl_key: set_hitl_tool_enabled(k, _first_bool(v)),
                 inputs=[cb],
             )
 

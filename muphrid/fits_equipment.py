@@ -39,17 +39,28 @@ _KEYS = {
 }
 
 
-def _first_fits_path(dataset_path: str | None) -> Path | None:
-    """First FITS file under dataset_path (recursive), or None."""
+def _first_fits_path(dataset_path: str | None, max_depth: int = 3, max_entries: int = 200) -> Path | None:
+    """First FITS file under dataset_path (bounded scan, skipping runs/), or None."""
     if not dataset_path:
         return None
     root = Path(dataset_path)
     if not root.is_dir():
         return None
+    import os
+    seen = 0
     try:
-        for path in sorted(root.rglob("*")):
-            if path.is_file() and path.suffix.lower() in FITS_SUFFIXES:
-                return path
+        for dirpath, dirnames, filenames in os.walk(root):
+            rel = Path(dirpath).relative_to(root)
+            depth = len(rel.parts)
+            # Skip generated run outputs and cap traversal depth
+            dirnames[:] = sorted(d for d in dirnames if d != "runs") if depth < max_depth else []
+            for name in sorted(filenames):
+                seen += 1
+                if seen > max_entries:
+                    return None
+                p = Path(dirpath) / name
+                if p.suffix.lower() in FITS_SUFFIXES and p.is_file():
+                    return p
     except OSError as e:
         logger.warning("Cannot scan dataset dir %s: %s", dataset_path, e)
     return None
@@ -116,7 +127,8 @@ def format_equipment_md(info: dict | None) -> str:
     fl = info.get("focal_len")
     fr = info.get("focal_ratio")
     if fl is not None and fr is not None:
-        lines.append(f"- **Lunghezza focale:** {_fmt_num(fl, ' mm')} (f/{fr:g})")
+        fr_txt = fr if isinstance(fr, str) else f"f/{fr:g}"
+        lines.append(f"- **Lunghezza focale:** {_fmt_num(fl, ' mm')} ({fr_txt})")
     else:
         lines.append(f"- **Lunghezza focale:** {_fmt_num(fl, ' mm')}")
     if info.get("iso") is not None:

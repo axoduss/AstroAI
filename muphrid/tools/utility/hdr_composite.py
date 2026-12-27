@@ -197,7 +197,16 @@ def _hc_build_mask_node(state: AstroState) -> dict:
     # delta-only rule does not apply. Override only current_image so
     # the inner tool processes the baseline (not whatever current_image
     # happened to be when the subgraph started).
-    synth = {**state, "paths": {**state["paths"], "current_image": baseline}}
+    # Clear pre_stretch_image and stretch_variants so stretch_image always
+    # reads `baseline` and never collides with a prior session stretch.
+    clean_meta = dict(state.get("metadata") or {})
+    clean_meta.pop("pre_stretch_image", None)
+    clean_meta.pop("stretch_variants", None)
+    synth = {
+        **state,
+        "paths": {**state["paths"], "current_image": baseline},
+        "metadata": clean_meta,
+    }
     cmd = create_mask.func(
         **{k: v for k, v in mask_input.items() if v is not None or k == "mask_type"},
         state=synth,
@@ -244,7 +253,16 @@ def _hc_run_stretch(state: AstroState, pass_key: str, output_suffix: str) -> str
     # delta-only rule does not apply. Override only current_image so
     # the inner tool processes the baseline (not whatever current_image
     # happened to be when the subgraph started).
-    synth = {**state, "paths": {**state["paths"], "current_image": baseline}}
+    # Clear pre_stretch_image and stretch_variants so stretch_image always
+    # reads `baseline` and never collides with a prior session stretch.
+    clean_meta = dict(state.get("metadata") or {})
+    clean_meta.pop("pre_stretch_image", None)
+    clean_meta.pop("stretch_variants", None)
+    synth = {
+        **state,
+        "paths": {**state["paths"], "current_image": baseline},
+        "metadata": clean_meta,
+    }
     cmd = stretch_image.func(
         method=method,
         ghs_options=ghs_obj,

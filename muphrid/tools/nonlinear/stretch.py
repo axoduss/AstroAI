@@ -387,6 +387,42 @@ def stretch_image(
     if autostretch_options is None:
         autostretch_options = AutostretchOptions()
 
+    img_path = Path(image_path)
+    if not img_path.exists():
+        raise FileNotFoundError(f"Image not found: {image_path}")
+
+    if method == "ghs" and ghs_options is None:
+        raise ValueError(
+            "ghs_options.stretch_amount is required for method=ghs."
+        )
+
+    # Auto-generate suffix from parameters BEFORE the duplicate-call guard so
+    # repeated calls with default output_suffix="stretch" match the stored key.
+    if not output_suffix or output_suffix == "stretch":
+        if method == "ghs" and ghs_options is not None:
+            if ghs_options.per_channel is not None:
+                # Per-channel suffix encodes the three D values
+                ds: list[str] = []
+                for ov in ghs_options.per_channel:
+                    d_val = (
+                        ov.stretch_amount
+                        if ov.stretch_amount is not None
+                        else ghs_options.stretch_amount
+                    )
+                    ds.append(str(int((d_val or 0) * 10)))
+                output_suffix = f"ghs_pc_d{'_'.join(ds)}"
+            else:
+                d = int(ghs_options.stretch_amount * 10) if ghs_options.stretch_amount else 0
+                b = int(ghs_options.local_intensity) if ghs_options.local_intensity else 0
+                sp = int(ghs_options.symmetry_point * 1000) if ghs_options.symmetry_point else 0
+                output_suffix = f"ghs_d{d}_b{b}_sp{sp:03d}"
+        elif method == "asinh":
+            sf = int(asinh_options.stretch_factor * 10) if asinh_options.stretch_factor else 0
+            output_suffix = f"asinh_sf{sf}"
+        elif method == "autostretch":
+            bg = int(autostretch_options.target_background * 100) if autostretch_options.target_background else 25
+            output_suffix = f"auto_bg{bg:03d}"
+
     # Duplicate-call guard: reject identical (output_suffix, args) combinations.
     # This catches the model repeating the same stretch without making progress.
     # Different args with the same suffix (HITL-driven re-stretch) are allowed —
@@ -418,10 +454,6 @@ def stretch_image(
             )],
         })
 
-    img_path = Path(image_path)
-    if not img_path.exists():
-        raise FileNotFoundError(f"Image not found: {image_path}")
-
     if fits_has_nan(img_path):
         raise ValueError(
             f"stretch_image requires finite pixel values. paths.current_image "
@@ -430,38 +462,7 @@ def stretch_image(
             f"the upstream step that introduced them."
         )
 
-    if method == "ghs" and ghs_options is None:
-        raise ValueError(
-            "ghs_options.stretch_amount is required for method=ghs."
-        )
-
     stem = img_path.stem
-
-    # Auto-generate suffix from parameters if not provided
-    if not output_suffix or output_suffix == "stretch":
-        if method == "ghs" and ghs_options is not None:
-            if ghs_options.per_channel is not None:
-                # Per-channel suffix encodes the three D values
-                ds: list[str] = []
-                for ov in ghs_options.per_channel:
-                    d_val = (
-                        ov.stretch_amount
-                        if ov.stretch_amount is not None
-                        else ghs_options.stretch_amount
-                    )
-                    ds.append(str(int((d_val or 0) * 10)))
-                output_suffix = f"ghs_pc_d{'_'.join(ds)}"
-            else:
-                d = int(ghs_options.stretch_amount * 10) if ghs_options.stretch_amount else 0
-                b = int(ghs_options.local_intensity) if ghs_options.local_intensity else 0
-                sp = int(ghs_options.symmetry_point * 1000) if ghs_options.symmetry_point else 0
-                output_suffix = f"ghs_d{d}_b{b}_sp{sp:03d}"
-        elif method == "asinh":
-            sf = int(asinh_options.stretch_factor * 10) if asinh_options.stretch_factor else 0
-            output_suffix = f"asinh_sf{sf}"
-        elif method == "autostretch":
-            bg = int(autostretch_options.target_background * 100) if autostretch_options.target_background else 25
-            output_suffix = f"auto_bg{bg:03d}"
 
     output_stem = f"{stem}_{output_suffix}"
 

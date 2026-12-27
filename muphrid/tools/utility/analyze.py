@@ -1074,9 +1074,10 @@ def analyze_image(
     # are zero (subsecond exposures), these functions produce degenerate
     # results on the full array. Use valid-pixel data when available.
     if has_valid and valid_pct < 50:
-        # Too few valid pixels for spatial analysis (gradient, flatness).
-        # Report what we can from valid pixels only.
-        gradient_mag = _gradient_magnitude(lum[valid_mask].reshape(-1, 1))
+        # Too few valid pixels for spatial 2D analysis (gradient, flatness).
+        # Avoid reshaping valid pixels to (N, 1), which triggers a massive 1D
+        # Gaussian kernel and computes a spatially meaningless gradient.
+        gradient_mag = 0.0
         flatness = 0.0 # Can't assess spatial flatness without a full 2D field
         # Per-channel bg: use valid pixels directly
         valid_r = r[valid_mask]

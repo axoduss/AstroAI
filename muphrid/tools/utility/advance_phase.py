@@ -91,17 +91,16 @@ def _scan_phase_calls(messages: list) -> list[dict]:
     """
     phase_start = 0
     for i, msg in enumerate(messages):
-        if (
-            isinstance(msg, ToolMessage)
-            and getattr(msg, "name", None) == "advance_phase"
-            and "Cannot advance" not in str(msg.content)
-        ):
-            # Only successful advance_phase calls reset the boundary.
-            # Blocked calls return "Cannot advance..." — if these reset
-            # the boundary, tools called before the blocked attempt become
-            # invisible to the requirement checker, forcing the agent to
-            # redo work it already completed.
-            phase_start = i + 1
+        if isinstance(msg, ToolMessage):
+            name = getattr(msg, "name", None)
+            content_str = str(msg.content)
+            if name == "advance_phase" and "Cannot advance" not in content_str:
+                # Only successful advance_phase calls reset the boundary.
+                phase_start = i + 1
+            elif name == "rewind_phase" and "Cannot rewind" not in content_str:
+                # Successful rewind_phase starts a fresh phase segment so
+                # calls from the abandoned phase do not leak into checks.
+                phase_start = i + 1
     phase_messages = messages[phase_start:]
 
     calls = []

@@ -234,13 +234,21 @@ def _nvml_inventory() -> list[str]:
         except OSError:
             return []
 
+    class _NvmlMemory(ctypes.Structure):
+        _fields_ = [
+            ("total", ctypes.c_ulonglong),
+            ("free", ctypes.c_ulonglong),
+            ("used", ctypes.c_ulonglong),
+        ]
+
     lines: list[str] = []
+    initialized = False
     try:
         if lib.nvmlInit_v2() != 0 and lib.nvmlInit() != 0:
             return []
+        initialized = True
         count = ctypes.c_uint(0)
         if lib.nvmlDeviceGetCount_v2(ctypes.byref(count)) != 0:
-            lib.nvmlShutdown()
             return []
         for i in range(count.value):
             handle = ctypes.c_void_p()
@@ -249,26 +257,33 @@ def _nvml_inventory() -> list[str]:
                 continue
             name = ctypes.create_string_buffer(96)
             lib.nvmlDeviceGetName(handle, name, ctypes.sizeof(name))
-            mem = ctypes.c_ulonglong(0)
-            lib.nvmlDeviceGetMemoryInfo(handle, ctypes.byref(mem))
+            mem = _NvmlMemory()
+            if lib.nvmlDeviceGetMemoryInfo(handle, ctypes.byref(mem)) == 0:
+                vram_mib = mem.total // (1024 * 1024)
+            else:
+                vram_mib = 0
             ver = ctypes.create_string_buffer(96)
             lib.nvmlSystemGetDriverVersion(ver, ctypes.sizeof(ver))
-            cuda_ver = ctypes.create_string_buffer(96)
+            cuda_ver = ctypes.c_int(0)
             if lib.nvmlSystemGetCudaDriverVersion_v2(
                     ctypes.byref(cuda_ver)) == 0:
-                raw = cuda_ver.value >> 0
-                cuda_txt = (f"{raw // 1000}.{(raw % 1000) // 10}")
+                raw = cuda_ver.value
+                cuda_txt = f"{raw // 1000}.{(raw % 1000) // 10}"
             else:
                 cuda_txt = "?"
-            vram_mib = mem.value // (1024 * 1024)
             lines.append(
                 f"{name.value.decode(errors='replace')} — "
                 f"VRAM {vram_mib} MiB — driver {ver.value.decode(errors='replace')} "
                 f"— CUDA runtime {cuda_txt}"
             )
-        lib.nvmlShutdown()
     except Exception:
         return []
+    finally:
+        if initialized:
+            try:
+                lib.nvmlShutdown()
+            except Exception:
+                pass
     return lines
 
 

@@ -89,11 +89,14 @@ def register_session(thread_id: str, working_dir: str) -> None:
     index: dict = {}
     if _SESSIONS_INDEX.exists():
         try:
-            index = json.loads(_SESSIONS_INDEX.read_text())
-        except (json.JSONDecodeError, OSError):
-            pass
+            index = json.loads(_SESSIONS_INDEX.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError) as e:
+            logger.warning("Failed to read sessions index %s: %s", _SESSIONS_INDEX, e)
+            return
     index[thread_id] = working_dir
-    _SESSIONS_INDEX.write_text(json.dumps(index, indent=2))
+    tmp = _SESSIONS_INDEX.with_suffix(".tmp")
+    tmp.write_text(json.dumps(index, indent=2), encoding="utf-8")
+    tmp.replace(_SESSIONS_INDEX)
 
 
 def lookup_session_dir(thread_id: str) -> str | None:
@@ -101,7 +104,7 @@ def lookup_session_dir(thread_id: str) -> str | None:
     if not _SESSIONS_INDEX.exists():
         return None
     try:
-        index = json.loads(_SESSIONS_INDEX.read_text())
+        index = json.loads(_SESSIONS_INDEX.read_text(encoding="utf-8"))
         return index.get(thread_id)
     except (json.JSONDecodeError, OSError):
         return None

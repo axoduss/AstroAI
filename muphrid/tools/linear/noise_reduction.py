@@ -398,8 +398,8 @@ def _run_graxpert_denoise(
             f"GraXpert output:\n{combined or '(no output captured)'}"
         )
 
-    # Move to the expected output path (named after original stem, not working copy)
-    working_output.rename(output_path)
+    # Move to the expected output path (handles overwrite & cross-device on Windows)
+    shutil.move(str(working_output), str(output_path))
 
     return output_path, zero_count
 

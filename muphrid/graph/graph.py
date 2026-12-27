@@ -138,6 +138,7 @@ def build_graph(
         "agent",
         route_after_agent,
         {
+            "agent": "agent",
             "action": "auto_checkpoint",
             "hitl_check": "hitl_check",
             "agent_chat": "agent_chat",

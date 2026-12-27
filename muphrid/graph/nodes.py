@@ -1377,25 +1377,26 @@ def make_agent_node(model_factory):
             # Anthropic allows max 4 cache_control blocks, so first revert any
             # previously-marked advance_phase messages to plain strings, then
             # mark only the most recent one.
-            for msg in messages:
+            for idx, msg in enumerate(messages):
                 if (
                     isinstance(msg, ToolMessage)
                     and getattr(msg, "name", None) == "advance_phase"
                     and isinstance(msg.content, list)
                 ):
-                    # Revert to plain string
-                    msg.content = text_content(msg.content)
+                    # Revert to plain string without mutating state in place
+                    messages[idx] = msg.model_copy(update={"content": text_content(msg.content)})
 
-            for msg in reversed(messages):
+            for idx in range(len(messages) - 1, -1, -1):
+                msg = messages[idx]
                 if (
                     isinstance(msg, ToolMessage)
                     and getattr(msg, "name", None) == "advance_phase"
                     and "Cannot advance" not in str(msg.content)
                 ):
                     text = str(msg.content)
-                    msg.content = [
+                    messages[idx] = msg.model_copy(update={"content": [
                         {"type": "text", "text": text, "cache_control": {"type": "ephemeral"}},
-                    ]
+                    ]})
                     break
         else:
             full_system = system

@@ -403,7 +403,8 @@ def export_final(
         )
 
         final_path = write_dir / result_path.name
-        result_path.rename(final_path)
+        import shutil
+        shutil.move(str(result_path), str(final_path))
 
         file_size_mb = round(final_path.stat().st_size / (1024 * 1024), 2)
         exported_files.append({

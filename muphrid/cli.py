@@ -296,20 +296,21 @@ def process(
     if stop_phase is not None:
         typer.echo(f"Stop-after-phase: {stop_phase.value}")
 
-    # Validate dependencies
-    settings = load_settings()
-    check_dependencies(settings)
-
-    # Doctor report at startup: shows the full tool status (found/missing,
-    # versions, install commands for the current OS) even when everything is
-    # fine — so the user always knows which binaries are being used.
+    # Doctor report at startup: show the full tool status (found/missing,
+    # versions, install commands for the current OS) BEFORE strict checking
+    # so users see actionable install instructions if something is missing.
     report, ok = run_doctor()
     typer.echo(report)
     if not ok:
         typer.echo("Warning: some tools are missing. Install them before processing.",
                    err=True)
 
-    # Build graph
+    # Validate dependencies
+    settings = load_settings()
+    check_dependencies(settings)
+
+    # Ensure checkpoint DB parent directory exists on fresh installs.
+    Path(db).parent.mkdir(parents=True, exist_ok=True)
     serde = JsonPlusSerializer(allowed_msgpack_modules=[("muphrid.graph.state", "ProcessingPhase")])
     checkpointer = SqliteSaver(sqlite3.connect(db, check_same_thread=False), serde=serde)
     graph = build_graph(checkpointer=checkpointer)

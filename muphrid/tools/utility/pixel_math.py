@@ -163,10 +163,18 @@ def _validate_and_broadcast(expression: str, working_dir: str) -> tuple[list[str
         mono_stems = [s for s, n in stem_layers.items() if n == 1]
         for mono_stem in mono_stems:
             rgb_stem = f"{mono_stem}_rgb3"
-            if _find_fits(wd, rgb_stem) is None:
+            mono_path = _find_fits(wd, mono_stem)
+            rgb_path = _find_fits(wd, rgb_stem)
+            needs_broadcast = (
+                rgb_path is None
+                or (
+                    mono_path is not None
+                    and mono_path.stat().st_mtime > rgb_path.stat().st_mtime
+                )
+            )
+            if needs_broadcast:
                 # Broadcast mono→RGB in Python to guarantee pixel-exact dimensions.
                 # Siril's rgbcomp can lose 1 pixel due to internal crop/pad behavior.
-                mono_path = _find_fits(wd, mono_stem)
                 with fits.open(str(mono_path)) as hdul:
                     mono_data = hdul[0].data.astype(np.float32)
                 mono_2d = mono_data.squeeze()
@@ -217,6 +225,15 @@ def pixel_math(
     _stems, expression, auto_broadcast = _validate_and_broadcast(expression, working_dir)
 
     out_stem = output_stem or "pm_result"
+
+    if any(ch in expression for ch in ("\n", "\r", '"')):
+        raise ValueError(
+            "pixel_math expression must not contain newlines or double quotes."
+        )
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", out_stem):
+        raise ValueError(
+            f"Invalid output_stem {out_stem!r}: use only letters, digits, '.', '_', or '-'."
+        )
 
     pm_cmd = f'pm "{expression}"'
     if rescale:
