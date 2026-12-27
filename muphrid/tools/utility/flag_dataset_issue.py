@@ -92,8 +92,8 @@ def _write_flag_log(
 
     log_path = Path(working_dir) / "processing_log.md"
     if not log_path.exists():
-        log_path.write_text("# Muphrid Processing Log\n\n")
-    with open(log_path, "a") as f:
+        log_path.write_text("# Muphrid Processing Log\n\n", encoding="utf-8")
+    with open(log_path, "a", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
 
 

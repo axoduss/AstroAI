@@ -95,7 +95,7 @@ def register_session(thread_id: str, working_dir: str) -> None:
             return
     index[thread_id] = working_dir
     tmp = _SESSIONS_INDEX.with_suffix(".tmp")
-    tmp.write_text(json.dumps(index, indent=2), encoding="utf-8")
+    tmp.write_text(json.dumps(index, indent=2), encoding="utf-8", ensure_ascii=False)
     tmp.replace(_SESSIONS_INDEX)
 
 

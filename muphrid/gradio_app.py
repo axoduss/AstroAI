@@ -2620,7 +2620,7 @@ def _save_settings_snapshot(working_dir: str):
     """Write current settings to settings.json in the run directory."""
     snapshot = _build_settings_snapshot()
     settings_path = Path(working_dir) / "settings.json"
-    settings_path.write_text(json.dumps(snapshot, indent=2))
+    settings_path.write_text(json.dumps(snapshot, indent=2), encoding="utf-8")
     logger.info(f"Settings snapshot saved to {settings_path}")
 
 

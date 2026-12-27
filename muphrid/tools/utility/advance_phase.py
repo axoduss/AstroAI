@@ -581,9 +581,9 @@ def _write_phase_report(
 
     log_path = Path(working_dir) / "processing_log.md"
     if not log_path.exists():
-        log_path.write_text("# Muphrid Processing Log\n\n")
+        log_path.write_text("# Muphrid Processing Log\n\n", encoding="utf-8")
 
-    with open(log_path, "a") as f:
+    with open(log_path, "a", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
 
 
@@ -1098,7 +1098,7 @@ def _write_audit_phase_report(
     lines.append(f"- Times this phase has been rewound to: {rewind_counts}")
 
     try:
-        report_path.write_text("\n".join(lines) + "\n")
+        report_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         return report_path
     except OSError as e:
         logger.warning(f"audit report write failed for {report_path}: {e}")

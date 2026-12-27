@@ -367,7 +367,7 @@ def analyze_star_population(
     if write_sidecar:
         working_dir = state["dataset"]["working_dir"]
         sidecar = Path(working_dir) / f"star_population_{img_path.stem}.json"
-        sidecar.write_text(json.dumps(full_table, indent=2, default=str))
+        sidecar.write_text(json.dumps(full_table, indent=2, default=str), encoding="utf-8")
         sidecar_path = str(sidecar)
 
     payload = {

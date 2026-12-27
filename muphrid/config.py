@@ -473,7 +473,7 @@ def configure_siril_for_equipment(sensor_type_override: str | None = None) -> st
     if not found_key:
         out.append(f"xtrans_passes={xtrans_passes}")
 
-    cfg_file.write_text("\n".join(out) + "\n")
+    cfg_file.write_text("\n".join(out) + "\n", encoding="utf-8")
     return sensor_type
 
 
