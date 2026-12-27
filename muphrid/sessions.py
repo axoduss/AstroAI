@@ -95,7 +95,9 @@ def register_session(thread_id: str, working_dir: str) -> None:
             return
     index[thread_id] = working_dir
     tmp = _SESSIONS_INDEX.with_suffix(".tmp")
-    tmp.write_text(json.dumps(index, indent=2), encoding="utf-8", ensure_ascii=False)
+    # ensure_ascii=False appartiene a json.dumps, non a Path.write_text:
+    # passato come kwarg di write_text è un TypeError (crash su Windows).
+    tmp.write_text(json.dumps(index, indent=2, ensure_ascii=False), encoding="utf-8")
     tmp.replace(_SESSIONS_INDEX)
 
 

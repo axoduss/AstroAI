@@ -11,11 +11,14 @@ See graph_design.md §Phase Gates & Tool Groupings for the rationale.
 from __future__ import annotations
 
 import inspect
+import logging
 from typing import get_type_hints
 
 from langchain_core.tools.base import _is_injected_arg_type
 
 from muphrid.graph.state import ProcessingPhase
+
+logger = logging.getLogger(__name__)
 
 # ── Imports: Preprocessing ────────────────────────────────────────────────────
 
@@ -238,8 +241,8 @@ def _fix_injected_annotations() -> None:
                 continue
             try:
                 t.func.__annotations__ = get_type_hints(func, include_extras=True)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Could not resolve type hints for tool %s: %s", t.name, exc)
 
 
 _fix_injected_annotations()

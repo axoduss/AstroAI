@@ -13,6 +13,7 @@ whether to pause — it just calls tools and gets intercepted.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import tomllib
 
@@ -20,6 +21,8 @@ from muphrid.graph.content import text_content
 from pathlib import Path
 
 from langchain_core.messages import ToolMessage
+
+logger = logging.getLogger(__name__)
 
 
 # ── Config loading ────────────────────────────────────────────────────────────
@@ -274,6 +277,6 @@ def images_from_tool(messages: list, tool_name: str) -> list[str]:
                         if path := result.get(key):
                             paths.append(path)
                             break
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Could not parse tool message content as JSON for image extraction: %s", exc)
     return paths

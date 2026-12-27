@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import re
+import logging
 from pathlib import Path
 from typing import Annotated
 
@@ -52,6 +53,8 @@ from muphrid.tools._sensor import (
 from muphrid.tools._disk import require_free_space
 from muphrid.tools._siril import SirilError, run_siril_script, siril_script_path
 from muphrid.tools.preprocess.convert_sequence import _convert_to_sequence
+
+logger = logging.getLogger(__name__)
 
 
 # ── Pydantic input schema ────────────────────────────────────────────────────
@@ -163,8 +166,8 @@ def _resolve_sensor_levels(
             s = frame_exif.sensor
             if s.white_level > s.black_level:
                 return s.black_level, s.white_level
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Could not read sensor EXIF from %s: %s", input_files[0], exc)
 
     # Conservative 16-bit default — thresholds will be correct for 16-bit
     # and slightly permissive for lower bit-depth cameras, but never wrong.
@@ -188,8 +191,8 @@ def _read_fitseq_per_frame_medians(fitseq_path: Path) -> list[float]:
                 if hdu.data is None or hdu.data.size == 0:
                     continue
                 medians.append(float(np.median(hdu.data.astype(np.float64))))
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Could not compute medians from %s: %s", fitseq_path, exc)
     return medians
 
 

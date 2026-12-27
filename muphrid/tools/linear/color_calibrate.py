@@ -25,6 +25,7 @@ State contract:
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from typing import Annotated
 
@@ -40,6 +41,8 @@ from muphrid.graph.state import AstroState
 from muphrid.tools._siril import SirilError, SirilResult, run_siril_script
 from muphrid.tools._guards import current_image_or_error, require_state_key_or_error
 from muphrid.tools._toolmsg import make_tool_msg
+
+logger = logging.getLogger(__name__)
 
 
 # ── Pydantic input schemas ────────────────────────────────────────────────────
@@ -423,8 +426,8 @@ def _read_wcs_from_fits(fits_path: Path, pixel_size_um: float | None = None) -> 
                 if psm is not None and psm.shape == (2, 2):
                     det = abs(psm[0][0] * psm[1][1] - psm[0][1] * psm[1][0])
                     pixel_scale = math.sqrt(det) * 3600.0
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Could not read pixel scale from WCS: %s", exc)
 
             # Measured focal length: derived from pixel scale and the
             # known sensor pixel size via the standard small-angle formula

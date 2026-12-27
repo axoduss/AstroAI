@@ -19,9 +19,12 @@ in the catalog are always accepted and resolved online as before.
 
 from __future__ import annotations
 
+import logging
 import re
 import unicodedata
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 # {name: {"ra_hours": float, "dec_deg": float, "aliases": [str, ...]}}
 TARGET_CATALOG: dict[str, dict] = {}
@@ -388,7 +391,8 @@ def suggest_target_from_dataset(dataset_path: str | Path, max_files: int = 12) -
         try:
             with astropy_fits.open(str(f)) as hdul:
                 header = dict(hdul[0].header)
-        except Exception:
+        except Exception as exc:
+            logger.debug("FITS header read failed for %s: %s", f, exc)
             continue
         name = object_name_from_fits_header(header)
         if name:
@@ -400,6 +404,7 @@ def suggest_target_from_dataset(dataset_path: str | Path, max_files: int = 12) -
                 guess = name_from_coords(float(crval1), float(crval2))
                 if guess:
                     return guess
-        except Exception:
+        except Exception as exc:
+            logger.debug("Coordinate-based name guess failed for %s: %s", f, exc)
             continue
     return None

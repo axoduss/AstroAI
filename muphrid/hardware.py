@@ -282,8 +282,8 @@ def _nvml_inventory() -> list[str]:
         if initialized:
             try:
                 lib.nvmlShutdown()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("NVML shutdown failed: %s", exc)
     return lines
 
 
@@ -463,8 +463,8 @@ def doctor_hardware_lines() -> list[str]:
         gpu_line, exec_line = hardware_summary()
         lines.append(f"  {gpu_line}")
         lines.append(f"  {exec_line}")
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("hardware_summary() failed while building doctor report: %s", exc)
     for note in info.notes:
         lines.append(f"  Note: {note}")
 
