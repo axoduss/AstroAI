@@ -137,14 +137,22 @@ def equipment_from_state(
 def resolve_target_coords(target_name: str) -> dict[str, float] | None:
     """
     Resolve an astronomical target name to {'ra': float, 'dec': float} in decimal
-    degrees (J2000) using astropy's SIMBAD/NED name resolver.
+    degrees (J2000), kept for backwards compatibility.
 
-    Returns None on failure (network error, unknown target, etc.) — callers
-    should treat a None result as a soft failure and proceed without coordinates.
+    Delegates to muphrid.simbad_resolve.resolve_target_coords, which adds:
+    persistent cache, retry with backoff, curated fallback coordinates and a
+    distinction between network errors (ResolveNetworkError) and unknown
+    objects (ResolveNotFound).
+
+    Returns None on failure — callers should catch the specific exceptions
+    from muphrid.simbad_resolve for accurate error messages.
     """
+    from muphrid.simbad_resolve import (
+        ResolveNetworkError,
+        ResolveNotFound,
+        resolve_target_coords as _robust_resolve,
+    )
     try:
-        from astropy.coordinates import SkyCoord
-        coord = SkyCoord.from_name(target_name)
-        return {"ra": float(coord.ra.deg), "dec": float(coord.dec.deg)}
-    except Exception:
+        return _robust_resolve(target_name)
+    except (ResolveNetworkError, ResolveNotFound):
         return None

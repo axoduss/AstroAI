@@ -28,7 +28,9 @@ from langgraph.prebuilt import InjectedState
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
+from muphrid.catalog import resolve_coords as _catalog_coords
 from muphrid.equipment import resolve_target_coords
+from muphrid.simbad_resolve import ResolveNetworkError, ResolveNotFound
 from muphrid.graph.state import AstroState
 
 
@@ -45,17 +47,48 @@ class ResolveTargetInput(BaseModel):
 
 
 def _try_resolve(name: str):
-    """Try SIMBAD with the given name, then with just the first token."""
-    coords = resolve_target_coords(name)
-    if coords is not None:
-        return coords, name
-    # Try first word only (e.g. "M42" from "M42 Orion Nebula")
-    first_token = name.split()[0]
-    if first_token != name:
-        coords = resolve_target_coords(first_token)
+    """Try SIMBAD with the given name, then with just the first token.
+
+    Returns (coords, resolved_via, error) where error is None, or a dict with
+    'kind' ('network'|'not_found') and a user-facing message.
+
+    Resolution order: local catalog (muphrid.catalog, offline, covers every
+    dropdown entry) -> SIMBAD (retry/backoff + persistent cache + curated
+    fallback for famous objects).
+    """
+    # 0. local catalog: exact J2000 coords for every dropdown target, no network
+    cat = _catalog_coords(name)
+    if cat is not None:
+        ra_deg = float(cat[0]) * 15.0
+        return {"ra": ra_deg, "dec": float(cat[1])}, "catalogo locale", None
+    last_error = None
+    for candidate in (name, name.split()[0] if name.split() else None):
+        if not candidate:
+            continue
+        try:
+            coords = resolve_target_coords(candidate)
+        except ResolveNetworkError as exc:
+            last_error = {
+                "kind": "network",
+                "message": (
+                    f"SIMBAD unreachable (network error): {exc}. "
+                    "Check the internet connection / access to simbad.cds.unistra.fr "
+                    "and retry. This is NOT an unknown-target problem."
+                ),
+            }
+            continue
+        except ResolveNotFound:
+            last_error = {
+                "kind": "not_found",
+                "message": f"SIMBAD does not know the object '{candidate}'.",
+            }
+            continue
         if coords is not None:
-            return coords, first_token
-    return None, name
+            return coords, candidate, None
+    return None, name, last_error or {
+        "kind": "not_found",
+        "message": f"SIMBAD could not resolve '{name}'.",
+    }
 
 
 @tool(args_schema=ResolveTargetInput)
@@ -88,16 +121,26 @@ def resolve_target(
             "error": "Nessun nome target disponibile (né argomento né session.target_name).",
         })]})
 
-    coords, resolved_via = _try_resolve(query)
+    coords, resolved_via, error = _try_resolve(query)
     if coords is None:
+        kind = error["kind"]
+        if kind == "network":
+            err_text = (
+                f"Rete non raggiungibile durante la risoluzione di '{query}'. "
+                "Verifica la connessione internet e l'accesso a SIMBAD "
+                "(simbad.cds.unistra.fr), poi riprova. Non e' un problema di nome target."
+            )
+        else:
+            err_text = (
+                f"SIMBAD non riconosce '{query}' (il catalogo risponde, l'oggetto non esiste "
+                "con questo nome). Prova un nome piu' breve ('M42', 'NGC 1976') o un nome "
+                "comune ('Orion Nebula'), evitando stringhe combinate come 'M42 Orion Nebula'."
+            )
         return Command(update={"messages": [_tool_msg(tool_call_id, {
             "status": "failed",
             "target_name": query,
-            "error": (
-                f"SIMBAD could not resolve '{query}'. "
-                "Try a shorter catalog name ('M42', 'NGC 1976') or a common name "
-                "('Orion Nebula'). Avoid combined strings like 'M42 Orion Nebula'."
-            ),
+            "error_kind": kind,
+            "error": err_text,
         })]})
 
     summary = {
@@ -107,6 +150,11 @@ def resolve_target(
         "ra": coords["ra"],
         "dec": coords["dec"],
     }
+    if coords.get("source") == "hardcoded_fallback":
+        summary["warning"] = (
+            "SIMBAD irraggiungibile: usate coordinate hard-coded di fallback per un "
+            "oggetto celebre (J2000). Verificare prima dell'uso in lavorazioni critiche."
+        )
     if resolved_via != query:
         summary["warning"] = (
             f"Risolto solo tramite il primo token '{resolved_via}': "
