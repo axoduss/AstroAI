@@ -6,7 +6,7 @@
 
 AstroAI orchestrates open-source image-processing tools — **Siril**, **GraXpert**, **StarNet2**, **ASTAP**, Astropy, Photutils, scikit-image — through a LangGraph agent driven by a local LLM (Ollama, e.g. `gemma4:e4b`) or a cloud one. The goal is not a "one-click filter": it is a data-driven processing agent that tries variants, compares results, explains the trade-offs and stops for human approval where taste matters.
 
-![AstroAI — Gradio UI: agent chat, preview and activity log](docs/astroid_screenshot.png)
+![AstroAI — Gradio UI: agent chat, preview and activity log](docs/astroai_screenshot.png)
 
 ## Requirements
 
