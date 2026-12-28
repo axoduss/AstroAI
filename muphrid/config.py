@@ -160,7 +160,7 @@ def _optional(key: str, default: str = "") -> str:
 @dataclass(frozen=True)
 class Settings:
     # LLM
-    llm_provider: str # "together" | "anthropic" | "openai" | "xai" | "meta"
+    llm_provider: str # "together" | "anthropic" | "openai"
     llm_model: str
     llm_temperature: float | None # None = use model default
     llm_thinking: bool # enable thinking/extended thinking mode
@@ -194,7 +194,7 @@ _MODEL_DEFAULTS: dict[str, dict] = {
         "thinking_budget": 0, # not applicable for Kimi
     },
     # Claude Sonnet: extended thinking requires temp 1.0
-    "claude-sonnet-5-6": {
+    "claude-sonnet-4-6": {
         "provider": "anthropic",
         "temperature": 1.0, # required for extended thinking
         "thinking": True,
@@ -203,41 +203,6 @@ _MODEL_DEFAULTS: dict[str, dict] = {
     # DeepSeek V3.1: no thinking mode, temp 0 for deterministic tool calling
     "deepseek-ai/DeepSeek-V3.1": {
         "provider": "together",
-        "temperature": 0.0,
-        "thinking": False,
-        "thinking_budget": 0,
-    },
-    #OpenAI GPT
-    "gpt-6-luna": {
-        "provider": "openai",
-        "temperature": 0.0,
-        "thinking": False,
-        "thinking_budget": 0,
-    },
-    "gpt-6.2-sol": {
-        "provider": "openai",
-        "temperature": 0.0,
-        "thinking": False,
-        "thinking_budget": 0,
-    },   
-    # xAI (Grok) — API compatibile OpenAI su https://api.x.ai/v1.
-    # Temperatura 0.0 per tool calling deterministico (come DeepSeek).
-    "grok-4.3": {
-        "provider": "xai",
-        "temperature": 0.0,
-        "thinking": False,
-        "thinking_budget": 0,
-    },
-    "grok-4-fast": {
-        "provider": "xai",
-        "temperature": 0.0,
-        "thinking": False,
-        "thinking_budget": 0,
-    },
-    # Meta Llama API — endpoint compatibile OpenAI su https://api.llama.com/compat/v1/.
-    # Gli ID esatti dei modelli possono cambiare: verificarli sulla propria chiave.
-    "Llama-4-Maverick-17B-128E-Instruct-FP8": {
-        "provider": "meta",
         "temperature": 0.0,
         "thinking": False,
         "thinking_budget": 0,
@@ -260,11 +225,85 @@ _MODEL_DEFAULTS: dict[str, dict] = {
         "thinking": False,
         "thinking_budget": 0,
     },
-
+    "llama3.1:8b": {
+        "provider": "ollama",
+        "temperature": 0.0,
+        "thinking": False,
+        "thinking_budget": 0,
+    },
     # Vision-capable hybrid: handles tool calling AND the base64 image previews
     # the agent sends via model.invoke() for visual analysis.
     "qwen2.5vl:7b": {
         "provider": "ollama",
+        "temperature": 0.0,
+        "thinking": False,
+        "thinking_budget": 0,
+    },
+    # ── OpenAI (provider "openai") ─────────────────────────────────────────────
+    # Reasoning models: in Chat Completions temperature must NOT be sent when
+    # function tools are bound; make_llm() handles this via
+    # _is_openai_reasoning_model() and always sends reasoning_effort
+    # (default 'none', configurable via OPENAI_REASONING_EFFORT).
+    "gpt-5.2": {
+        "provider": "openai",
+        "temperature": None, # never sent on reasoning models
+        "thinking": False,
+        "thinking_budget": 0,
+    },
+    "gpt-5-mini": {
+        "provider": "openai",
+        "temperature": None,
+        "thinking": False,
+        "thinking_budget": 0,
+    },
+    # ── GPT-6 family (catalog: gpt-6-astra, gpt-6.1-sol, gpt-6-sol,
+    # gpt-6.1-terra, gpt-6-luna — all reasoning models). gpt-6.2-sol is NOT
+    # in the public catalog; kept for retrocompatibility with existing configs.
+    "gpt-6-astra": {
+        "provider": "openai",
+        "temperature": None,
+        "thinking": False,
+        "thinking_budget": 0,
+    },
+    "gpt-6.1-sol": {
+        "provider": "openai",
+        "temperature": None,
+        "thinking": False,
+        "thinking_budget": 0,
+    },
+    "gpt-6-sol": {
+        "provider": "openai",
+        "temperature": None,
+        "thinking": False,
+        "thinking_budget": 0,
+    },
+    "gpt-6.1-terra": {
+        "provider": "openai",
+        "temperature": None,
+        "thinking": False,
+        "thinking_budget": 0,
+    },
+    "gpt-6-luna": {
+        "provider": "openai",
+        "temperature": None,
+        "thinking": False,
+        "thinking_budget": 0,
+    },
+    "gpt-6.2-sol": {
+        "provider": "openai",
+        "temperature": None,
+        "thinking": False,
+        "thinking_budget": 0,
+    },
+    # Non-reasoning models: standard sampling parameters.
+    "gpt-4o": {
+        "provider": "openai",
+        "temperature": 0.0,
+        "thinking": False,
+        "thinking_budget": 0,
+    },
+    "gpt-4o-mini": {
+        "provider": "openai",
         "temperature": 0.0,
         "thinking": False,
         "thinking_budget": 0,
@@ -289,9 +328,7 @@ def _get_model_defaults(model: str, provider: str = "") -> dict:
                 continue   # la corrispondenza parziale vale solo per lo stesso provider
             if key in model or model in key:
                 return defaults
-    if provider == "ollama" or provider == "xai" or provider == "meta":
-        # Ollama: dynamic list (local). xai/meta: OpenAI-compatible public APIs —
-        # any model id accepted dynamically, with sensible defaults below.
+    if provider == "ollama":
         return {"provider": "ollama", "temperature": None, "thinking": False, "thinking_budget": 0}
     raise ConfigError(
         f"Model '{model}' is not configured in _MODEL_DEFAULTS for provider "
@@ -345,14 +382,6 @@ def load_settings() -> Settings:
         together_key = _optional("TOGETHER_API_KEY")
         anthropic_key = _optional("ANTHROPIC_API_KEY")
         _require("OPENAI_API_KEY")
-    elif provider == "xai":
-        together_key = _optional("TOGETHER_API_KEY")
-        anthropic_key = _optional("ANTHROPIC_API_KEY")
-        _require("XAI_API_KEY")
-    elif provider == "meta":
-        together_key = _optional("TOGETHER_API_KEY")
-        anthropic_key = _optional("ANTHROPIC_API_KEY")
-        _require("META_API_KEY")
     elif provider == "ollama":
         # Local models need no API key. OLLAMA_HOST reachability is checked
         # later in check_dependencies() — not here, so a bad host doesn't
@@ -362,7 +391,7 @@ def load_settings() -> Settings:
     else:
         raise ConfigError(
             f"LLM_PROVIDER '{provider}' (from model '{model}') is not valid. "
-            "Choose: together | anthropic | openai | xai | meta | ollama"
+            "Choose: together | anthropic | openai | ollama"
         )
 
     # Per-model defaults for temperature and thinking mode
@@ -415,8 +444,7 @@ def _check_siril(siril_bin: str) -> None:
             "Download: https://siril.org/download/"
         )
     result = subprocess.run(
-        [siril_bin, "--version"], capture_output=True, text=True,
-        encoding="utf-8", errors="replace", timeout=10
+        [siril_bin, "--version"], capture_output=True, text=True, timeout=10
     )
     output = (result.stdout + result.stderr).strip()
     match = re.search(r"(\d+)\.(\d+)", output)
@@ -513,7 +541,7 @@ def configure_siril_for_equipment(sensor_type_override: str | None = None) -> st
     if not found_key:
         out.append(f"xtrans_passes={xtrans_passes}")
 
-    cfg_file.write_text("\n".join(out) + "\n", encoding="utf-8")
+    cfg_file.write_text("\n".join(out) + "\n")
     return sensor_type
 
 
@@ -573,8 +601,7 @@ def _check_exiftool() -> None:
             "ExifTool is required for reading EXIF metadata from camera RAW files."
         )
     result = subprocess.run(
-        [exiftool_path, "-ver"], capture_output=True, text=True,
-        encoding="utf-8", errors="replace", timeout=10
+        [exiftool_path, "-ver"], capture_output=True, text=True, timeout=10
     )
     version_str = result.stdout.strip()
     try:
@@ -670,7 +697,25 @@ def check_dependencies(settings: Settings | None = None) -> None:
         _check_ollama(settings)
 
 
-# ── LLM factory (used by graph/planner.py in Phase 7) ─────────────────────────
+# ── OpenAI reasoning models ────────────────────────────────────────────────────
+# Models that in Chat Completions reject temperature together with function
+# tools and a default reasoning_effort (HTTP 400). Heuristic on the documented
+# reasoning families: o1/o3/o4-series, the whole gpt-5 family (including
+# gpt-5.x variants and -mini/-nano) and the whole gpt-6 family (gpt-6-astra,
+# gpt-6.1-sol, gpt-6-sol, gpt-6.1-terra, gpt-6-luna, and gpt-6.2* if/when it
+# ships). Non-reasoning models (gpt-4o, gpt-4o-mini,
+# gpt-5-chat-latest...) are unaffected.
+_OPENAI_REASONING_PREFIXES = ("o1", "o3", "o4", "gpt-5", "gpt-6")
+_OPENAI_REASONING_EXCLUDES = ("gpt-5-chat", "gpt-6-chat")
+
+
+def _is_openai_reasoning_model(model: str) -> bool:
+    m = model.strip().lower()
+    if any(m.startswith(p) for p in _OPENAI_REASONING_PREFIXES):
+        return not any(m.startswith(x) or x in m for x in _OPENAI_REASONING_EXCLUDES)
+    # also cover prefixed forms like "openai/gpt-5" or "org/o3-mini"
+    return any(part.startswith(p) for part in m.split("/") for p in _OPENAI_REASONING_PREFIXES)
+
 
 def make_llm(settings: Settings | None = None):
     """
@@ -730,35 +775,21 @@ def make_llm(settings: Settings | None = None):
             "model": settings.llm_model,
             "timeout": 120,
         }
-        if settings.llm_temperature is not None:
-            oai_kwargs["temperature"] = settings.llm_temperature
+        if _is_openai_reasoning_model(settings.llm_model):
+            # OpenAI reasoning models (gpt-5*, o-series) reject temperature in
+            # Chat Completions when function tools are bound (HTTP 400).
+            # Never send temperature; reasoning_effort is configurable via the
+            # OPENAI_REASONING_EFFORT env var ('none' = reasoning disabled,
+            # which is the safest default for tool-calling agents).
+            effort = os.environ.get("OPENAI_REASONING_EFFORT", "").strip().lower()
+            if effort not in {"none", "minimal", "low", "medium", "high", "xhigh"}:
+                effort = "none"
+            oai_kwargs["model_kwargs"] = {"reasoning_effort": effort}
+        else:
+            # Non-reasoning models: unchanged behavior.
+            if settings.llm_temperature is not None:
+                oai_kwargs["temperature"] = settings.llm_temperature
         return ChatOpenAI(**oai_kwargs)
-
-    if settings.llm_provider == "xai":
-        # xAI (Grok): API compatibile OpenAI, base_url ufficiale https://api.x.ai/v1
-        from langchain_openai import ChatOpenAI
-        xai_kwargs: dict = {
-            "model": settings.llm_model,
-            "api_key": os.environ.get("XAI_API_KEY", ""),
-            "base_url": "https://api.x.ai/v1",
-            "timeout": 120,
-        }
-        if settings.llm_temperature is not None:
-            xai_kwargs["temperature"] = settings.llm_temperature
-        return ChatOpenAI(**xai_kwargs)
-
-    if settings.llm_provider == "meta":
-        # Meta Llama API: endpoint compatibile OpenAI https://api.llama.com/compat/v1/
-        from langchain_openai import ChatOpenAI
-        meta_kwargs: dict = {
-            "model": settings.llm_model,
-            "api_key": os.environ.get("META_API_KEY", ""),
-            "base_url": "https://api.llama.com/compat/v1/",
-            "timeout": 120,
-        }
-        if settings.llm_temperature is not None:
-            meta_kwargs["temperature"] = settings.llm_temperature
-        return ChatOpenAI(**meta_kwargs)
 
     if settings.llm_provider == "ollama":
         from langchain_ollama import ChatOllama # optional dep

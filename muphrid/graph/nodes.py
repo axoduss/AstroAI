@@ -720,6 +720,15 @@ def _check_stuck_loop(messages: list, tool_effects: dict | None = None) -> None:
     the same parameters with no-op work in between. The counter-based check
     catches this regardless of interleaving.
 
+    Interleaved reset (2026-12-28): for args-based fingerprints, a DIFFERENT
+    tool call executed between two identical-args calls resets that
+    fingerprint's count. Re-running the same analysis tool after another tool
+    actually changed the image (verify-after-operate pattern, e.g.
+    analyze_image → color_calibrate → analyze_image) is legitimate work, not
+    a stuck loop. Effect-level fingerprints (noop / error) keep the old
+    counting because interleaving there does not change the upstream state
+    the tool keeps hitting.
+
     Effect-level collapsing: the orchestration records, in state.tool_effects,
     whether each image-advancing tool call actually changed
     paths.current_image (computed by variant_snapshot from a state diff, not
@@ -907,6 +916,7 @@ def _check_stuck_loop(messages: list, tool_effects: dict | None = None) -> None:
 
     # Third pass: count fingerprints within the current segment only.
     counts: Counter[str] = Counter()
+    last_fingerprint: str | None = None
     for msg in messages[segment_start:]:
         if isinstance(msg, ToolMessage):
             continue # tool results don't affect the count
@@ -942,6 +952,18 @@ def _check_stuck_loop(messages: list, tool_effects: dict | None = None) -> None:
                         {"name": tc["name"], "args": tc.get("args", {})},
                         sort_keys=True,
                     )
+                # Interleaved reset for args-based fingerprints: re-running
+                # the same analysis after a DIFFERENT tool changed the image
+                # (verify-after-operate pattern, legitimate) is not a stuck
+                # loop — reset the count whenever another tool call sits
+                # between two identical-args calls. Only truly CONSECUTIVE
+                # identical calls unwind toward the limit. Effect-level
+                # fingerprints (noop / error) deliberately keep the old
+                # counting: interleaved attempts there are still the same
+                # upstream stuck state.
+                if "args" in json.loads(fingerprint) and last_fingerprint is not None and last_fingerprint != fingerprint:
+                    counts[fingerprint] = 0
+                last_fingerprint = fingerprint
                 counts[fingerprint] += 1
         # Text-only AIMessages are part of the segment (analysis between
         # tool calls), they don't reset the counter.
@@ -1168,112 +1190,24 @@ def _strip_empty_ai_messages(messages: list) -> list:
     return out
     
     
-def _aimessage_tool_calls(msg: AIMessage) -> list[dict]:
-    """
-    Estrae le tool_calls di un AIMessage, con recupero dai checkpoint.
-
-    Dopo un round-trip di serializzazione (checkpoint sqlite / deserializzazione
-    langchain) un AIMessage può avere `tool_calls` vuota con le chiamate
-    conservate solo in `additional_kwargs['tool_calls']` (formato raw OpenAI,
-    tipico dei messaggi salvati da versioni precedenti o da altri backend).
-    Senza questo recupero, _ensure_tool_message_identity non può risalire
-    a name/tool_call_id e il payload verso il modello resta incompleto.
-    """
-    calls = [dict(tc) for tc in (msg.tool_calls or []) if isinstance(tc, dict)]
-    if calls:
-        return calls
-    raw = (msg.additional_kwargs or {}).get("tool_calls")
-    if not isinstance(raw, list):
-        return calls
-    for tc in raw:
-        if not isinstance(tc, dict):
-            continue
-        fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
-        name = fn.get("name") or tc.get("name")
-        if not name:
-            continue
-        cid = tc.get("id") or fn.get("id") or tc.get("tool_call_id")
-        args = fn.get("arguments") or tc.get("args") or {}
-        if isinstance(args, str):
-            try:
-                args = json.loads(args)
-            except (ValueError, TypeError):
-                args = {}
-        calls.append({"name": name, "args": args, "id": cid})
-    return calls
-
-
 def _ensure_tool_message_identity(messages: list) -> list:
-    """
-    Completa name/tool_call_id mancanti nei ToolMessage (solo sul payload).
-
-    Gestisce anche i messaggi ricaricati dal checkpoint:
-    - AIMessage le cui tool_calls sono sopravvissute solo in additional_kwargs;
-    - ToolMessage senza tool_call_id: viene associato alla tool_call non ancora
-      risponduta dell'AIMessage precedente più vicina (se unica); con più
-      chiamate aperte si prova il match per name, altrimenti si assume l'ordine
-      di emissione (prima chiamata non risponduta).
-    - ToolMessage non riconciliabile: warning chiaro, nessuna eccezione,
-      il messaggio resta invariato nel payload.
-    """
+    """Completa name/tool_call_id mancanti nei ToolMessage (solo sul payload)."""
     id_to_name: dict[str, str] = {}
-    # Per ogni AIMessage dell'history: le sue tool_calls e quali sono state
-    # già rispondute da un ToolMessage (per id).
-    ai_entries: list[dict] = []
+    open_calls: list[str] = []
     out = []
     fixed = 0
-    unresolved = 0
     for m in messages:
-        if isinstance(m, AIMessage):
-            calls = _aimessage_tool_calls(m)
-            for tc in calls:
+        if isinstance(m, AIMessage) and m.tool_calls:
+            for tc in m.tool_calls:
                 if tc.get("id"):
                     id_to_name[tc["id"]] = tc["name"]
-            ai_entries.append({"calls": calls, "answered": set()})
+                    open_calls.append(tc["id"])
             out.append(m)
         elif isinstance(m, ToolMessage):
-            tc_id = m.tool_call_id
-            name = m.name
-            if not tc_id:
-                # Associazione euristica: l'AIMessage precedente più vicina
-                # che ha ancora una tool_call senza risposta.
-                for entry in reversed(ai_entries):
-                    avail = [
-                        tc for tc in entry["calls"]
-                        if tc.get("id") and tc["id"] not in entry["answered"]
-                    ]
-                    if not avail:
-                        continue
-                    if len(avail) == 1:
-                        tc_id = avail[0]["id"]
-                    elif name:
-                        by_name = [tc for tc in avail if tc["name"] == name]
-                        if len(by_name) == 1:
-                            tc_id = by_name[0]["id"]
-                        else:
-                            tc_id = avail[0]["id"]
-                    else:
-                        # Più chiamate aperte e nessun name: fallback
-                        # sull'ordine di emissione.
-                        tc_id = avail[0]["id"]
-                    break
-            if not name and tc_id:
-                name = id_to_name.get(tc_id)
-            # Segna la chiamata come risponduta, se riconosciuta.
-            if tc_id:
-                for entry in reversed(ai_entries):
-                    if any(tc.get("id") == tc_id for tc in entry["calls"]):
-                        entry["answered"].add(tc_id)
-                        break
-            if not tc_id:
-                unresolved += 1
-                logger.warning(
-                    "_ensure_tool_message_identity: ToolMessage non riconciliabile "
-                    "(nessun tool_call_id, nessun name, nessuna tool_call aperta "
-                    "nell'AIMessage precedente) — lasciato invariato nel payload"
-                )
-                out.append(m)
-                continue
+            tc_id = m.tool_call_id or (open_calls[0] if len(open_calls) == 1 else None)
+            name = m.name or id_to_name.get(tc_id)
+            if tc_id in open_calls:
+                open_calls.remove(tc_id)
             if name != m.name or tc_id != m.tool_call_id:
                 m = m.model_copy(update={"name": name, "tool_call_id": tc_id})
                 fixed += 1
@@ -1282,11 +1216,6 @@ def _ensure_tool_message_identity(messages: list) -> list:
             out.append(m)
     if fixed:
         logger.warning(f"_ensure_tool_message_identity: completati {fixed} ToolMessage")
-    if unresolved:
-        logger.warning(
-            f"_ensure_tool_message_identity: {unresolved} ToolMessage non "
-            "riconciliabili nel payload (vedi warning precedenti)"
-        )
     return out
 
 
@@ -1377,26 +1306,25 @@ def make_agent_node(model_factory):
             # Anthropic allows max 4 cache_control blocks, so first revert any
             # previously-marked advance_phase messages to plain strings, then
             # mark only the most recent one.
-            for idx, msg in enumerate(messages):
+            for msg in messages:
                 if (
                     isinstance(msg, ToolMessage)
                     and getattr(msg, "name", None) == "advance_phase"
                     and isinstance(msg.content, list)
                 ):
-                    # Revert to plain string without mutating state in place
-                    messages[idx] = msg.model_copy(update={"content": text_content(msg.content)})
+                    # Revert to plain string
+                    msg.content = text_content(msg.content)
 
-            for idx in range(len(messages) - 1, -1, -1):
-                msg = messages[idx]
+            for msg in reversed(messages):
                 if (
                     isinstance(msg, ToolMessage)
                     and getattr(msg, "name", None) == "advance_phase"
                     and "Cannot advance" not in str(msg.content)
                 ):
                     text = str(msg.content)
-                    messages[idx] = msg.model_copy(update={"content": [
+                    msg.content = [
                         {"type": "text", "text": text, "cache_control": {"type": "ephemeral"}},
-                    ]})
+                    ]
                     break
         else:
             full_system = system

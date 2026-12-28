@@ -628,14 +628,37 @@ def _proposal_from_review_session(
     return resolved
 
 
-def _append_chat_once(chat_messages: list[dict], role: str, content: str) -> None:
+def _msg_text(content) -> str:
+    """Normalize a LangChain message content to plain text.
+
+    Providers differ: Ollama returns str, OpenAI may return a list of
+    content blocks ([{'type': 'text', 'text': ...}]). Calling .strip()
+    directly on a list crashes the UI (AttributeError), so every chat-side
+    consumer must go through this helper.
+    """
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        texts = []
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "text":
+                texts.append(str(block.get("text", "")))
+            elif isinstance(block, str):
+                texts.append(block)
+        return "\n".join(texts) if texts else ""
+    return str(content)
+
+
+def _append_chat_once(chat_messages: list[dict], role: str, content) -> None:
     """Append a chat message unless it is an immediate duplicate."""
-    text = (content or "").strip()
+    text = _msg_text(content).strip()
     if not text:
         return
     for m in reversed(chat_messages[-8:]):
         if (m.get("role") == role and not m.get("metadata")
-                and (m.get("content") or "").strip() == text):
+                and _msg_text(m.get("content")).strip() == text):
             return
     chat_messages.append({"role": role, "content": text})
 
