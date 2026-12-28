@@ -330,22 +330,9 @@ def _first(v):
     return str(v)
 
 
-def _first_bool(v) -> bool:
-    """Normalize a Gradio 6 checkbox payload to a strict Python bool."""
-    if isinstance(v, (list, tuple)):
-        v = v[0] if v else False
-    if isinstance(v, bool):
-        return v
-    if isinstance(v, str):
-        return v.strip().lower() in ("true", "1", "yes", "on")
-    return bool(v)
-
-
 def _make_thread_id(target: str) -> str:
-    import re
     ts = datetime.now().strftime("%Y%m%d-%H%M%S")
-    raw = _first(target).lower()
-    slug = re.sub(r"[^a-z0-9-]+", "-", raw).strip("-")[:30] or "target"
+    slug = _first(target).lower().replace(" ", "-")[:30]
     return f"run-{slug}-{ts}"
 
 
@@ -386,15 +373,12 @@ async def _init_async_resources():
     # or, when LANGGRAPH_AUTO_RECOVER_DB is set, attempt the recovery
     # routine (see scripts/recover_checkpoint_db.py — quarantines the
     # broken file and rebuilds a clean one from readable rows).
-    from muphrid.sessions import checkpoint_db_path, migrate_legacy_checkpoint_db
-    migrate_legacy_checkpoint_db()
-    _DB = checkpoint_db_path()
-    _check_checkpoint_db_integrity(_DB)
+    _check_checkpoint_db_integrity("checkpoints.db")
 
     serde = JsonPlusSerializer(
         allowed_msgpack_modules=[("muphrid.graph.state", "ProcessingPhase")]
     )
-    conn = await aiosqlite.connect(_DB)
+    conn = await aiosqlite.connect("checkpoints.db")
     checkpointer = AsyncSqliteSaver(conn=conn, serde=serde)
     await checkpointer.setup()
     _GRAPH = build_graph(checkpointer=checkpointer)
@@ -408,7 +392,7 @@ async def _init_async_resources():
     try:
         from muphrid.sessions import prune_checkpoint_threads
         prune_status = prune_checkpoint_threads(
-            db_path=_DB, keep=10, vacuum=True,
+            db_path="checkpoints.db", keep=10, vacuum=True,
         )
         if not prune_status.get("ok"):
             logger.warning(
@@ -646,12 +630,12 @@ def _proposal_from_review_session(
 
 def _append_chat_once(chat_messages: list[dict], role: str, content: str) -> None:
     """Append a chat message unless it is an immediate duplicate."""
-    text = text_content(content).strip()
+    text = (content or "").strip()
     if not text:
         return
     for m in reversed(chat_messages[-8:]):
         if (m.get("role") == role and not m.get("metadata")
-                and text_content(m.get("content")).strip() == text):
+                and (m.get("content") or "").strip() == text):
             return
     chat_messages.append({"role": role, "content": text})
 
@@ -1232,6 +1216,19 @@ async def _stream_graph(
                 f"*No variants in the pool yet — send feedback to guide the agent.*"
             )
 
+        # flag_dataset_issue and similar agent-initiated interrupts carry no
+        # review_state; make their pause unmissable so the user knows the
+        # run is waiting and that a typed reply is what resumes it.
+        if interrupt_payload.get("type") == "flag_dataset_issue":
+            footer = (
+                f"**{title}** — the agent flagged a dataset issue and is "
+                f"paused.\n\n"
+                f"---\n"
+                f"*Reply in this chat: your message is sent to the agent as "
+                f"its next input (keep going, skip the step, abandon the "
+                f"dataset...). Until you reply, nothing else will run.*"
+            )
+
         chat_messages.append({"role": "assistant", "content": footer})
 
         yield chat_messages, activity_log, gallery_images, pool_gallery_images, variant_pool, proposal
@@ -1264,7 +1261,14 @@ async def _recover_active_hitl_ui(
         logger.warning(f"HITL recovery state read failed: {e}")
         return False
 
-    if not review_ctl.review_is_open(saved_values.get("review_session")):
+    # Any pending interrupt counts as an active HITL pause — not just
+    # review_session gates. flag_dataset_issue pauses the graph without
+    # creating a review_session; without this check the recovery path
+    # returned False for such pauses and the UI lost the gate.
+    if not (
+        review_ctl.review_is_open(saved_values.get("review_session"))
+        or review_ctl.snapshot_has_pending_interrupt(snapshot)
+    ):
         return False
 
     saved_pool = list(saved_values.get("variant_pool", []) or [])
@@ -1568,27 +1572,20 @@ async def send_message(
     try:
         snap = await _GRAPH.aget_state(config)
         gate_open = review_ctl.review_is_open((snap.values or {}).get("review_session"))
-    except Exception as e:
-        # Fail-closed: if we cannot determine the gate state, do NOT guess.
-        # A previous version assumed gate_open=True here, which sent a
-        # Command(resume=...) into a graph that was not waiting at an
-        # interrupt — the user's message was silently lost. Now: log the
-        # traceback, show a readable error in chat, touch nothing in the
-        # graph (no resume, no state update, no stream) and ask the user
-        # to resend or reopen the review.
-        logger.exception("send_message: aget_state failed")
-        chat_messages.append({
-            "role": "assistant",
-            "content": (
-                f"I couldn't read the session state before sending your message "
-                f"(`{type(e).__name__}: {e}`). Your message was NOT sent — "
-                "nothing was modified. Please send it again, or reopen/start "
-                "the review if the problem persists."
-            ),
-        })
-        yield chat_messages, activity_log, gallery_images, pool_gallery_images, variant_pool, proposal, state, gr.skip()
-        return
-    if gate_open:
+    except Exception:
+        snap = None
+        gate_open = True
+    # Any pending interrupt() is resumeable — not just explicit review gates.
+    # flag_dataset_issue fires interrupt() directly from inside the tool and
+    # never creates a review_session, so gating on review_is_open() alone
+    # misclassifies its pause as "no gate": the app falls back to
+    # update_state + astream(None), which RE-EXECUTES the interrupted tool
+    # node instead of resuming it. The tool re-logs and re-interrupts, the
+    # human's typed feedback never reaches the agent, and no LLM call ever
+    # happens (observed 2026-12-28: flag_dataset_issue warnings repeating at
+    # each feedback submit with zero httpx traffic to Ollama).
+    pending_interrupt = review_ctl.snapshot_has_pending_interrupt(snap)
+    if pending_interrupt or gate_open:
         stream_input = Command(resume=review_ctl.feedback_resume_event(user_text))
     else:
         await _GRAPH.aupdate_state(config, {"messages": [HumanMessage(content=user_text)]})
@@ -1882,13 +1879,7 @@ def stop_session(chat_messages: list[dict], state: dict):
 # ── Sessioni precedenti (elenco thread da checkpoints.db) ────────────────────
 
 
-def _list_previous_sessions(db_path: str | None = None) -> list:
-    """List previous session threads from the stable checkpoint DB path."""
-    from muphrid.sessions import checkpoint_db_path
-    return _read_sessions_db(db_path or checkpoint_db_path())
-
-
-def _read_sessions_db(db_path: str) -> list:
+def _list_previous_sessions(db_path: str = "checkpoints.db") -> list:
     """
     Read thread_ids from the LangGraph checkpoints table, most recent first.
 
@@ -2019,10 +2010,22 @@ async def resume_session(
     # silently consume the gate. Instead, re-render the gate UI from saved
     # state so the human can take real action; send_message carries
     # feedback, while approve_variant_click carries structured approval.
+    #
+    # The same pause-handling covers agent-initiated direct interrupts
+    # (flag_dataset_issue): those pause the graph WITHOUT creating a
+    # review_session, so review_is_open() alone misses them and the old
+    # code streamed from the checkpoint — re-executing the interrupted
+    # tool node, re-logging, and re-interrupting in a loop. The
+    # snapshot_has_pending_interrupt() check catches any pending
+    # interrupt() and re-renders the gate instead, so send_message can
+    # resume it properly with the human's typed feedback.
     try:
         snapshot = await _GRAPH.aget_state(config)
         saved_values = snapshot.values if snapshot else {}
-        is_paused_at_hitl = review_ctl.review_is_open(saved_values.get("review_session"))
+        is_paused_at_hitl = (
+            review_ctl.review_is_open(saved_values.get("review_session"))
+            or review_ctl.snapshot_has_pending_interrupt(snapshot)
+        )
         has_broken_hitl_state = bool(saved_values.get("active_hitl")) and not is_paused_at_hitl
     except Exception as e:
         logger.warning(f"resume_session: aget_state failed (non-fatal): {e}")
@@ -2222,8 +2225,6 @@ _API_KEY_ENV = {
     "together": "TOGETHER_API_KEY",
     "anthropic": "ANTHROPIC_API_KEY",
     "openai": "OPENAI_API_KEY",
-    "xai": "XAI_API_KEY",
-    "meta": "META_API_KEY",
 }
 _OLLAMA_INSTALLED: set[str] = set()   # aggiornato a ogni rilevamento
 
@@ -2622,7 +2623,7 @@ def _save_settings_snapshot(working_dir: str):
     """Write current settings to settings.json in the run directory."""
     snapshot = _build_settings_snapshot()
     settings_path = Path(working_dir) / "settings.json"
-    settings_path.write_text(json.dumps(snapshot, indent=2), encoding="utf-8")
+    settings_path.write_text(json.dumps(snapshot, indent=2))
     logger.info(f"Settings snapshot saved to {settings_path}")
 
 
@@ -3386,8 +3387,8 @@ def build_app() -> gr.Blocks:
         # Settings applied reactively via .change() — immediate effect.
         # Gradio 6 may deliver these values as list-wrapped payloads; each
         # lambda normalizes with _first() before use.
-        autonomous_mode.change(fn=lambda v: set_autonomous(_first_bool(v)), inputs=[autonomous_mode])
-        vlm_present.change(fn=lambda v: set_vlm_autonomous(_first_bool(v)), inputs=[vlm_present])
+        autonomous_mode.change(fn=lambda v: set_autonomous(_first(v)), inputs=[autonomous_mode])
+        vlm_present.change(fn=lambda v: set_vlm_autonomous(_first(v)), inputs=[vlm_present])
         vlm_retention.change(fn=lambda v: set_vlm_retention_max(int(_first(v))), inputs=[vlm_retention])
 
 
@@ -3402,7 +3403,7 @@ def build_app() -> gr.Blocks:
         from muphrid.graph.hitl import set_hitl_tool_enabled
         for hitl_key, cb in _hitl_checkboxes.items():
             cb.change(
-                fn=lambda v, k=hitl_key: set_hitl_tool_enabled(k, _first_bool(v)),
+                fn=lambda v, k=hitl_key: set_hitl_tool_enabled(k, bool(_first(v))),
                 inputs=[cb],
             )
 

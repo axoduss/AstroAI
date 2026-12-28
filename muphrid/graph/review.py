@@ -561,6 +561,31 @@ def feedback_resume_event(text: str) -> dict:
     }
 
 
+def snapshot_has_pending_interrupt(snapshot) -> bool:
+    """
+    True when the checkpoint is paused at a pending LangGraph interrupt().
+
+    Explicit review gates set state.review_session, so review_is_open() sees
+    them. Agent-initiated direct interrupts — flag_dataset_issue is the
+    documented case — fire interrupt() from inside the tool WITHOUT creating
+    a review_session, so review_is_open() returns False for them. A client
+    that gates the resume decision on review_is_open() alone would then
+    fall back to update_state + astream(None), which re-executes the
+    interrupted node instead of resuming it: the tool re-runs, re-logs,
+    and re-interrupts, and the human's feedback never reaches the agent.
+
+    This predicate reads the checkpoint's pending tasks directly, so ANY
+    pending interrupt — gate or agent-initiated — is resumeable.
+    """
+    if snapshot is None:
+        return False
+    tasks = getattr(snapshot, "tasks", None) or ()
+    for task in tasks:
+        if getattr(task, "interrupts", None):
+            return True
+    return False
+
+
 def visible_response_required(review_session: dict | None) -> bool:
     """True when the next agent turn must include visible text before tools."""
     return review_is_open(review_session) and bool(

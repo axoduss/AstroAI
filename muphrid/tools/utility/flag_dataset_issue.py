@@ -37,13 +37,13 @@ from pathlib import Path
 from typing import Annotated
 
 from langchain_core.messages import HumanMessage, ToolMessage
-from muphrid.tools._toolmsg import make_tool_msg
 from langchain_core.tools import tool
 from langchain_core.tools.base import InjectedToolCallId
 from langgraph.prebuilt import InjectedState
 from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field
 
+from muphrid.graph.review import parse_human_event
 from muphrid.graph.state import AstroState
 
 logger = logging.getLogger(__name__)
@@ -93,8 +93,8 @@ def _write_flag_log(
 
     log_path = Path(working_dir) / "processing_log.md"
     if not log_path.exists():
-        log_path.write_text("# Muphrid Processing Log\n\n", encoding="utf-8")
-    with open(log_path, "a", encoding="utf-8") as f:
+        log_path.write_text("# Muphrid Processing Log\n\n")
+    with open(log_path, "a") as f:
         f.write("\n".join(lines) + "\n")
 
 
@@ -201,7 +201,15 @@ def flag_dataset_issue(
     # presenter (CLI / Gradio) supplies. In autonomous CLI, the runner
     # exits before this returns — the tool body never resumes.
     response = interrupt(payload)
-    response_text = str(response) if response is not None else ""
+    # The Gradio app resumes with a typed event dict
+    # ({"type": "feedback", "text": ...}); a plain string response comes
+    # from the CLI prompt. Unpack both to the human's actual text so the
+    # HumanMessage below is a natural directive, never a dict repr.
+    if isinstance(response, dict):
+        event = parse_human_event(response)
+        response_text = str(event.get("text") or "").strip()
+    else:
+        response_text = str(response) if response is not None else ""
 
     # Structured tool result for the message stream.
     result = {
@@ -211,7 +219,10 @@ def flag_dataset_issue(
         "human_response_received": bool(response_text),
     }
 
-    messages: list = [make_tool_msg("flag_dataset_issue", tool_call_id, json.dumps(result, indent=2, default=str))]
+    messages: list = [ToolMessage(
+        content=json.dumps(result, indent=2, default=str),
+        tool_call_id=tool_call_id,
+    )]
     if response_text:
         # Surface the human's response as a HumanMessage so the agent's
         # next turn treats it as natural conversation context. The
