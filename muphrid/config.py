@@ -194,7 +194,7 @@ _MODEL_DEFAULTS: dict[str, dict] = {
         "thinking_budget": 0, # not applicable for Kimi
     },
     # Claude Sonnet: extended thinking requires temp 1.0
-    "claude-sonnet-4-6": {
+    "claude-sonnet-5-6": {
         "provider": "anthropic",
         "temperature": 1.0, # required for extended thinking
         "thinking": True,
