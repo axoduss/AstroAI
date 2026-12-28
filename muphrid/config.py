@@ -160,7 +160,7 @@ def _optional(key: str, default: str = "") -> str:
 @dataclass(frozen=True)
 class Settings:
     # LLM
-    llm_provider: str # "together" | "anthropic" | "openai"
+    llm_provider: str # "together" | "anthropic" | "openai" | "xai" | "meta"
     llm_model: str
     llm_temperature: float | None # None = use model default
     llm_thinking: bool # enable thinking/extended thinking mode
@@ -207,6 +207,28 @@ _MODEL_DEFAULTS: dict[str, dict] = {
         "thinking": False,
         "thinking_budget": 0,
     },
+    # xAI (Grok) — API compatibile OpenAI su https://api.x.ai/v1.
+    # Temperatura 0.0 per tool calling deterministico (come DeepSeek).
+    "grok-4.3": {
+        "provider": "xai",
+        "temperature": 0.0,
+        "thinking": False,
+        "thinking_budget": 0,
+    },
+    "grok-4-fast": {
+        "provider": "xai",
+        "temperature": 0.0,
+        "thinking": False,
+        "thinking_budget": 0,
+    },
+    # Meta Llama API — endpoint compatibile OpenAI su https://api.llama.com/compat/v1/.
+    # Gli ID esatti dei modelli possono cambiare: verificarli sulla propria chiave.
+    "Llama-4-Maverick-17B-128E-Instruct-FP8": {
+        "provider": "meta",
+        "temperature": 0.0,
+        "thinking": False,
+        "thinking_budget": 0,
+    },
     # ── Local models via Ollama (provider "ollama") ────────────────────────────
     # Tool calling is only reliable on models ≥ 14B: smaller models frequently
     # emit malformed tool calls and the agent stalls. qwen2.5:14b is the safest
@@ -225,12 +247,7 @@ _MODEL_DEFAULTS: dict[str, dict] = {
         "thinking": False,
         "thinking_budget": 0,
     },
-    "llama3.1:8b": {
-        "provider": "ollama",
-        "temperature": 0.0,
-        "thinking": False,
-        "thinking_budget": 0,
-    },
+
     # Vision-capable hybrid: handles tool calling AND the base64 image previews
     # the agent sends via model.invoke() for visual analysis.
     "qwen2.5vl:7b": {
@@ -259,7 +276,9 @@ def _get_model_defaults(model: str, provider: str = "") -> dict:
                 continue   # la corrispondenza parziale vale solo per lo stesso provider
             if key in model or model in key:
                 return defaults
-    if provider == "ollama":
+    if provider == "ollama" or provider == "xai" or provider == "meta":
+        # Ollama: dynamic list (local). xai/meta: OpenAI-compatible public APIs —
+        # any model id accepted dynamically, with sensible defaults below.
         return {"provider": "ollama", "temperature": None, "thinking": False, "thinking_budget": 0}
     raise ConfigError(
         f"Model '{model}' is not configured in _MODEL_DEFAULTS for provider "
@@ -313,6 +332,14 @@ def load_settings() -> Settings:
         together_key = _optional("TOGETHER_API_KEY")
         anthropic_key = _optional("ANTHROPIC_API_KEY")
         _require("OPENAI_API_KEY")
+    elif provider == "xai":
+        together_key = _optional("TOGETHER_API_KEY")
+        anthropic_key = _optional("ANTHROPIC_API_KEY")
+        _require("XAI_API_KEY")
+    elif provider == "meta":
+        together_key = _optional("TOGETHER_API_KEY")
+        anthropic_key = _optional("ANTHROPIC_API_KEY")
+        _require("META_API_KEY")
     elif provider == "ollama":
         # Local models need no API key. OLLAMA_HOST reachability is checked
         # later in check_dependencies() — not here, so a bad host doesn't
@@ -322,7 +349,7 @@ def load_settings() -> Settings:
     else:
         raise ConfigError(
             f"LLM_PROVIDER '{provider}' (from model '{model}') is not valid. "
-            "Choose: together | anthropic | openai | ollama"
+            "Choose: together | anthropic | openai | xai | meta | ollama"
         )
 
     # Per-model defaults for temperature and thinking mode
@@ -693,6 +720,32 @@ def make_llm(settings: Settings | None = None):
         if settings.llm_temperature is not None:
             oai_kwargs["temperature"] = settings.llm_temperature
         return ChatOpenAI(**oai_kwargs)
+
+    if settings.llm_provider == "xai":
+        # xAI (Grok): API compatibile OpenAI, base_url ufficiale https://api.x.ai/v1
+        from langchain_openai import ChatOpenAI
+        xai_kwargs: dict = {
+            "model": settings.llm_model,
+            "api_key": os.environ.get("XAI_API_KEY", ""),
+            "base_url": "https://api.x.ai/v1",
+            "timeout": 120,
+        }
+        if settings.llm_temperature is not None:
+            xai_kwargs["temperature"] = settings.llm_temperature
+        return ChatOpenAI(**xai_kwargs)
+
+    if settings.llm_provider == "meta":
+        # Meta Llama API: endpoint compatibile OpenAI https://api.llama.com/compat/v1/
+        from langchain_openai import ChatOpenAI
+        meta_kwargs: dict = {
+            "model": settings.llm_model,
+            "api_key": os.environ.get("META_API_KEY", ""),
+            "base_url": "https://api.llama.com/compat/v1/",
+            "timeout": 120,
+        }
+        if settings.llm_temperature is not None:
+            meta_kwargs["temperature"] = settings.llm_temperature
+        return ChatOpenAI(**meta_kwargs)
 
     if settings.llm_provider == "ollama":
         from langchain_ollama import ChatOllama # optional dep

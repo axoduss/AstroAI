@@ -2222,6 +2222,8 @@ _API_KEY_ENV = {
     "together": "TOGETHER_API_KEY",
     "anthropic": "ANTHROPIC_API_KEY",
     "openai": "OPENAI_API_KEY",
+    "xai": "XAI_API_KEY",
+    "meta": "META_API_KEY",
 }
 _OLLAMA_INSTALLED: set[str] = set()   # aggiornato a ogni rilevamento
 
