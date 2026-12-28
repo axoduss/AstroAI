@@ -207,7 +207,6 @@ _MODEL_DEFAULTS: dict[str, dict] = {
         "thinking": False,
         "thinking_budget": 0,
     },
-    
     #OpenAI GPT
     "gpt-6-luna": {
         "provider": "openai",
@@ -220,9 +219,7 @@ _MODEL_DEFAULTS: dict[str, dict] = {
         "temperature": 0.0,
         "thinking": False,
         "thinking_budget": 0,
-    },
-    
-    
+    },   
     # xAI (Grok) — API compatibile OpenAI su https://api.x.ai/v1.
     # Temperatura 0.0 per tool calling deterministico (come DeepSeek).
     "grok-4.3": {
